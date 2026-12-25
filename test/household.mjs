@@ -1,5 +1,99 @@
 import assert from 'node:assert/strict';
 import { bundle } from '../scripts/bundle.mjs';
+import { fixedFamily } from './family.mjs';
+
+export async function checkPicker(browser) {
+  const page = await browser.newPage({offline:true,locale:'ja-JP',viewport:{width:1280,height:800}});
+  const errors = [];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.setDefaultTimeout(9000);
+  try {
+    await page.addInitScript(fixedFamily);
+    await page.goto(new URL('../dist/nekomu.html',import.meta.url).href);
+    await page.click('#pickCat');
+    const ids = ()=>page.locator('#roomCats [data-room-cat]').evaluateAll(rows=>rows.map(b=>b.dataset.roomCat));
+    const before = await ids();
+    assert.deepEqual(before,['0','1','2','3','4']);
+    assert.deepEqual(await page.locator('#roomCats [data-cat-kind]').allTextContents(),Array(5).fill('うちの猫'));
+    assert.ok(await page.isHidden('#pickCat'));
+    assert.ok(await page.isHidden('#household'));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(()=>document.activeElement.dataset.roomCat),'1');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.innerText('#name'),'すず');
+    assert.ok(await page.isVisible('#catPicker'));
+    assert.equal(await page.locator('#roomCats [aria-pressed=true]').count(),1);
+    assert.deepEqual(await ids(),before);
+    await page.click('[data-profile="1"]');
+    assert.equal(await page.innerText('#houseTitle'),'プロフィール');
+    assert.equal(await page.innerText('#journalName'),'すず');
+    await page.click('#backToCats');
+    await page.setViewportSize({width:360,height:640});
+    await page.click('[data-room-cat="0"]');
+    assert.ok(await page.isHidden('#catPicker'));
+    assert.equal(await page.innerText('#name'),'こむぎ');
+    await page.click('#pause');
+    await page.click('#pickCat');
+    await page.click('[data-profile="0"]');
+    assert.ok(await page.locator('#household').evaluate(d=>d.getBoundingClientRect().top>150));
+    await page.click('#sendOut');
+    assert.match(await page.innerText('#removeTitle'),/こむぎ/);
+    assert.match(await page.innerText('#removeExplain'),/手帳.*仲良し.*お気に入り/);
+    await page.keyboard.press('Escape');
+    assert.ok(await page.isVisible('#household'));
+    assert.ok(await page.isHidden('#savePets'));
+    await page.click('#sendOut');
+    await page.click('#confirmRemove');
+    assert.match(await page.innerText('#saveNote'),/こむぎ/);
+    await page.click('#cancelPets');
+    await page.click('#pickCat');
+    assert.equal(await page.innerText('#listCount'),'5匹');
+    await page.click('[data-profile="0"]');
+    await page.click('#sendOut');
+    await page.click('#confirmRemove');
+    await page.click('#savePets');
+    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('nekomu.household.v3')).owned),4);
+    await page.click('#more');
+    const openToys = () => page.locator('details:has(#toyAmount) summary').click();
+    await openToys();
+    await page.selectOption('#toyAmount','10');
+    await page.click('#fish');
+    await openToys();
+    assert.equal(await page.innerText('#toyCount'),'10 / 10');
+    assert.ok(await page.isDisabled('#bear'));
+    await page.setViewportSize({width:667,height:375});
+    await page.click('#pickCat');
+    assert.ok(await page.isHidden('#extras'));
+    await page.locator('#roomCats [data-room-cat]').last().scrollIntoViewIfNeeded();
+    assert.ok(await page.evaluate(()=>{
+      const rect = sel=>document.querySelector(sel).getBoundingClientRect();
+      return rect('#roomCats > div:last-child').bottom <= rect('#roomCats').bottom &&
+        rect('header').bottom < rect('nav').top;
+    }));
+    await page.keyboard.press('Escape');
+    assert.ok(await page.isVisible('#extras'));
+    // A smaller room count must not make the remaining family inaccessible.
+    await page.evaluate(()=>document.getElementById('minus').click());
+    await page.click('#pickCat');
+    assert.equal(await page.innerText('#number'),'3匹');
+    assert.deepEqual(await ids(),['1','2','3','4']);
+    assert.equal(await page.innerText('#listCount'),'4匹');
+    assert.match(await page.innerText('[data-room-cat="4"]'),/部屋の外/);
+    assert.equal(await page.innerText('[data-room-cat="4"] [data-cat-kind]'),'うちの猫');
+    const current = await page.textContent('#name');
+    await page.click('[data-profile="4"]');
+    assert.ok(await page.isVisible('#journalToggle'));
+    assert.match(await page.innerText('#petInfo'),/部屋の外/);
+    assert.equal(await page.textContent('#name'),current);
+    await page.click('#backToCats');
+    assert.ok(await page.isVisible('[data-profile="4"]'));
+    assert.deepEqual(errors,[]);
+    console.log('checkPicker passed.');
+  } finally {
+    await page.close();
+  }
+}
 
 // A real file origin so reload also exercises the browser's storage layer.
 // Test hooks exist only in this injected copy of the simulator.
@@ -21,14 +115,13 @@ export async function checkHousehold(browser) {
       cats: [{ id: 3, name: 'しろゆき', coat: 3, temper: 'sleepy',
         favorite: { itemId: 'original', kind: 'fish', side: 0 } }],
     });
-    await page.evaluate((data) => localStorage.setItem('nekomu.household.v1', data), legacy);
+    await page.evaluate((data) => localStorage.setItem('nekomu.household.v3', data), legacy);
     await page.addScriptTag({ content: source });
     const before = await page.evaluate(() => window.prepare());
     await page.reload();
     await page.addScriptTag({ content: source });
     assert.deepEqual(await page.evaluate(() => window.snapshot()), before);
     await page.evaluate(() => window.verify());
-    assert.equal(await page.evaluate(() => localStorage.getItem('nekomu.household.v1')), legacy);
     assert.deepEqual(errors, []);
     console.log('checkHousehold passed.');
   } finally {
@@ -50,7 +143,7 @@ function snapshot() {
   return {
     portrait, marking: c.marking, collar: c.collar, bell: c.bell,
     order: cats.map((o) => o.id),
-    profile: [c.name, c.sex, c.size, c.nature, c.offset, c.pawBias, c.coat, c.catInterest, habitKey(c)],
+    profile: [c.name, c.sex, c.size, c.nature, c.offset, c.pawBias, c.coat, c.face, c.build, c.plump, c.catInterest, habitKey(c)],
     coat: [c.coatUniforms.baseCoat.value.getHex(), c.coatUniforms.catNo.value, c.coatUniforms.pattern.value],
     bond: catAffinity(c, pool[0]),
     favorite: [p.itemId, p.kind, p.side, p.outfit, p.model.getObjectByName('stuffing').visible],
@@ -64,20 +157,13 @@ function prepare() {
   b.plush = plushPiece('bunny', half, 1);
   keepPlush(b);
   releasePlush(b);
-  $('editCats').click();
-  document.querySelector('[data-cat="1"]').click();
-  $('petName').value = 'あまぐり';
-  $('petName').dispatchEvent(new Event('input'));
-  document.querySelector('[data-coat="15"]').click();
-  const roomSeed = seed;
-  tryMarking(15, drawMarking(15, 0));
+  // A saved family keeps its exact body and coat when accessories change.
+  editPet({...pets[1],name:'あまぐり', face:'classic',build:'round',coat:15,
+    marking:drawMarking(15,0),temper:'cuddly'});
+  openHousehold(1);
+  if (!$('petName').readOnly || document.querySelector('[data-face],[data-coat],[data-temper],[data-build]'))
+    throw Error('identity can be edited after adoption');
   const saved = $('coatPreview').toDataURL();
-  $('shuffleMark').click();
-  if ($('coatPreview').toDataURL() === saved || b.marking) throw Error('no preview or draft leaked');
-  $('undoMark').click();
-  document.querySelector('[data-coat="3"]').click();
-  document.querySelector('[data-coat="15"]').click();
-  if ($('coatPreview').toDataURL() !== saved || seed !== roomSeed) throw Error('changed draw or room seed');
   document.querySelector('[data-collar="red"]').click();
   const strap = $('coatPreview').toDataURL();
   $('petBell').click();
@@ -86,11 +172,11 @@ function prepare() {
   if ($('coatPreview').toDataURL() !== saved || !$('petBell').disabled) throw Error('collar changed fur');
   document.querySelector('[data-collar="green"]').click();
   $('petBell').click();
-  document.querySelector('[data-temper="cuddly"]').click();
   $('moveEarlier').click();
   $('savePets').click();
   if (cats[0] !== b || b.name !== 'あまぐり' || b.coatUniforms.pattern.value !== 2 ||
-      habitKey(b) !== 'cuddly' || a.coat !== 0) throw Error('profile change leaked or missed');
+      habitKey(b) !== 'cuddly' || b.face !== 'classic' || b.build !== 'round' || b.plump !== 1 ||
+      a.coat !== 0 || a.plump) throw Error('profile change leaked or missed');
   setAffinity(a, b, 0.45);
   nudgeAffinity(b, a, 0.125);
   return window.snapshot();
@@ -128,7 +214,7 @@ function verify() {
     picker.dispatchEvent(new Event('change'));
     const actor = actors[0];
     check(actor.root === rig && actor.root !== cat.root && actor.size === cat.size, 'wrong review rig');
-    check(actor.marking === cat.marking && actor.coat === cat.coat &&
+    check(actor.marking === cat.marking && actor.coat === cat.coat && actor.face === cat.face && actor.plump === cat.plump &&
       actor.strap.visible === !!cat.collar && actor.charm.visible === cat.bell, 'wrong review appearance');
     check(review.angle === 1.45 && review.zoom === 0.8 && !review.running && review.at === 65, 'reset review');
   }
@@ -152,17 +238,17 @@ function verify() {
   b.partner = a;
   b.reserved = wallSteps[0];
   third.flock = { kind: 'snuggle', leader: b };
-  $('editCats').click();
-  $('sendOut').click();
+  openHousehold(b.id);
+  for (let i=0;i<4;i++) $('moveLater').click();
   $('savePets').click();
+  count(4);
   update(1 / 60);
   check(!a.partner && !b.partner && !b.reserved && !third.flock, 'stale links on exit');
   until(() => cats.length === 4);
   check(!b.root.visible && cats[0] === a && cats[1] === third, 'wrong cat left');
   check(!a.favoritePlush && catAffinity(a, third) === -0.8, 'identity followed array index');
-  $('editCats').click();
-  $('candidate').value = '1';
-  $('welcomePet').click();
+  count(5);
+  openHousehold(1);
   $('moveEarlier').click();
   $('savePets').click();
   until(() => residents() === 5);
@@ -199,71 +285,110 @@ export async function checkRosterUI(browser) {
   page.on('pageerror', (err) => errors.push(err.message));
   try {
     await page.goto(new URL('../dist/nekomu.html', import.meta.url).href);
-    await page.click('#pause');
-    await page.click('#editCats');
-    const original = await page.locator('#coatPreview').evaluate((c) => c.toDataURL());
-    await page.click('#shuffleMark');
-    await page.click('[data-collar="blue"]');
-    await page.click('#petBell');
-    await page.fill('#petName', 'キャンセル');
-    await page.click('#sendOut');
-    await page.keyboard.press('Escape');
-    assert.equal(await page.innerText('#name'), 'こむぎ');
-    await page.click('#toggleUI');
-    await page.waitForSelector('#catCount');
-    assert.equal(await page.innerText('#number'), '5匹');
-    for (let i = 0; i < 4; i++) await page.click('#minus');
-    await page.click('#editCats');
-    assert.ok(await page.isDisabled('#sendOut'));
-    assert.ok(await page.isDisabled('#petBell'));
-    assert.ok(original === await page.locator('#coatPreview').evaluate((c) => c.toDataURL()));
-    await page.selectOption('#candidate', '99');
-    await page.click('#welcomePet');
-    await page.fill('#petName', 'だいず');
-    await page.click('[data-coat="3"]');
-    await page.click('#shuffleMark');
-    await page.click('[data-collar="pink"]');
-    await page.click('#petBell');
-    const chosen = await page.locator('#coatPreview').evaluate((c) => c.toDataURL());
-    await page.click('#turnPet');
-    assert.ok(chosen !== await page.locator('#coatPreview').evaluate((c) => c.toDataURL()));
-    await page.click('[data-temper="lively"]');
-    await page.click('#moveEarlier');
-    await page.click('#savePets');
-    assert.equal(await page.innerText('#state'), '一時停止中');
-    await page.reload();
-    assert.equal(await page.innerText('#number'), '2匹');
-    assert.equal(await page.innerText('#name'), 'だいず');
-    await page.click('#editCats');
-    assert.ok(chosen === await page.locator('#coatPreview').evaluate((c) => c.toDataURL()));
-    for (const selector of ['[data-coat="3"]', '[data-temper="lively"]', '[data-cat="99"]', '[data-collar="pink"]', '#petBell'])
-      assert.equal(await page.getAttribute(selector, 'aria-pressed'), 'true');
-    await page.click('#cancelPets');
-    await page.click('#next');
-    assert.equal(await page.innerText('#name'), 'こむぎ');
-    const future = await page.evaluate(() => {
-      const data = JSON.parse(localStorage.getItem('nekomu.household.v2'));
-      data.cats[99].marking.version = 99;
-      const json = JSON.stringify(data);
-      localStorage.setItem('nekomu.household.v2', json);
-      return json;
+    assert.equal(await page.title(),'nekomu');
+    await page.evaluate(()=>{
+      localStorage.setItem('nekomu.household.v2',JSON.stringify({count:100,order:Array.from({length:100},(_,i)=>i),cats:[],bonds:[]}));
+      localStorage.setItem('nekomu.journal.v1','{');
     });
     await page.reload();
-    await page.click('#editCats');
-    assert.match(await page.innerText('#saveNote'), /上書きしません/);
+    assert.equal(await page.innerText('#number'),'5匹');
+    await page.click('#pause');
+    await page.click('#pickCat');
+    assert.equal(await page.innerText('#listCount'),'5匹');
+    assert.equal(await page.locator('#roomCats [data-profile] svg').count(),5);
+    assert.deepEqual(await page.locator('#roomCats [data-cat-kind]').allTextContents(),Array(5).fill('野良猫'));
+    assert.doesNotMatch(await page.innerText('#roomCats'),/＋/);
+    const id = Number(await page.locator('#roomCats [aria-pressed=true]').getAttribute('data-room-cat'));
+    await page.click('[data-profile="'+id+'"]');
+    const portrait = () => page.locator('#coatPreview').evaluate(c=>c.toDataURL());
+    const original = await portrait();
+    assert.ok(await page.isVisible('#welcomePet'));
+    assert.ok(await page.isHidden('#petAccessories'));
+    assert.equal(await page.locator('[data-face],[data-build],[data-coat],[data-temper]').count(),0);
+    await page.click('#welcomePet');
+    assert.equal(await portrait(),original);
+    assert.equal(await page.getAttribute('[data-collar=""]','aria-pressed'),'true');
+    assert.equal(await page.isDisabled('#petBell'),true);
+    await page.fill('#petName','キャンセル');
+    await page.keyboard.press('Escape');
+    await page.click('#pickCat');
+    await page.locator('#roomCats [data-profile]').first().click();
+    assert.ok(await page.isVisible('#welcomePet'));
+    await page.click('#welcomePet');
+    await page.fill('#petName','だいず');
+    await page.click('[data-collar="pink"]');
+    await page.click('#petBell');
+    const chosen = await portrait();
+    assert.notEqual(chosen,original);
+    await page.click('#turnPet');
+    assert.notEqual(chosen,await portrait());
     await page.click('#savePets');
-    assert.equal(await page.evaluate(() => localStorage.getItem('nekomu.household.v2')), future);
-    await page.evaluate(() => localStorage.setItem('nekomu.household.v2', '{'));
+    await page.reload();
+    assert.equal(await page.innerText('#number'),'5匹');
+    assert.equal(await page.innerText('#name'),'だいず');
+    await page.click('#pickCat');
+    assert.equal(await page.innerText('#listCount'),'5匹');
+    assert.equal(await page.locator('[data-profile="'+id+'"]').count(),1);
+    assert.equal(await page.innerText('[data-room-cat="'+id+'"] [data-cat-kind]'),'うちの猫');
+    assert.equal(await page.locator('#roomCats [data-cat-kind="stray"]').count(),4);
+    assert.equal(await page.getAttribute('[data-room-cat="'+id+'"]','aria-pressed'),'true');
+    await page.click('[data-profile="'+id+'"]');
+    assert.ok(await page.isVisible('#journalToggle'));
+    assert.equal(await page.locator('#petName').evaluate(el=>el.readOnly),true);
+    assert.equal(chosen,await portrait());
+    for (const selector of ['[data-collar="pink"]','#petBell'])
+      assert.equal(await page.getAttribute(selector,'aria-pressed'),'true');
+    await page.click('[data-collar="blue"]');
+    await page.click('#savePets');
+    const valid = await page.evaluate(() => localStorage.getItem('nekomu.household.v3'));
+    assert.equal(JSON.parse(valid).cats[id].collar,'blue');
+    await page.click('#toggleUI');
+    await page.click('#help');
+    await page.click('#demo');
+    assert.deepEqual(await page.locator('#reviewCat optgroup').evaluateAll(groups =>
+      groups.map(g=>[g.label,g.children.length])),[['うちの猫',1],['野良猫',4],['観察用の猫',95]]);
+    assert.equal(await page.locator('#reviewCat option:checked').textContent(),'だいず');
+    await page.click('#leaveReview');
+    const unknown = JSON.parse(valid);
+    unknown.cats[id].face = 'future';
+    unknown.cats[id].build = 'constructor';
+    await page.evaluate(json => localStorage.setItem('nekomu.household.v3', json), JSON.stringify(unknown));
+    await page.reload();
+    await page.click('#pickCat');
+    await page.locator('#roomCats [data-profile]').first().click();
+    assert.match(await page.innerText('#saveNote'), /上書きしません/);
+    assert.ok(await page.isHidden('#savePets'));
+    await page.click('#cancelPets');
+    assert.equal(await page.evaluate(() => localStorage.getItem('nekomu.household.v3')), JSON.stringify(unknown));
+    await page.evaluate(json => localStorage.setItem('nekomu.household.v3', json), valid);
+    const future = await page.evaluate(id => {
+      const data = JSON.parse(localStorage.getItem('nekomu.household.v3'));
+      data.cats[id].marking.version = 99;
+      const json = JSON.stringify(data);
+      localStorage.setItem('nekomu.household.v3', json);
+      return json;
+    },id);
+    await page.reload();
+    await page.click('#pickCat');
+    await page.locator('#roomCats [data-profile]').first().click();
+    assert.match(await page.innerText('#saveNote'), /上書きしません/);
+    assert.ok(await page.isHidden('#savePets'));
+    await page.click('#cancelPets');
+    assert.equal(await page.evaluate(() => localStorage.getItem('nekomu.household.v3')), future);
+    await page.evaluate(() => localStorage.setItem('nekomu.household.v3', '{'));
     await page.reload();
     assert.equal(await page.innerText('#number'), '5匹');
-    await page.click('#editCats');
-    await page.click('#savePets');
-    assert.equal(await page.evaluate(() => localStorage.getItem('nekomu.household.v2')), '{');
+    await page.click('#pickCat');
+    await page.locator('#roomCats [data-profile]').first().click();
+    await page.click('#cancelPets');
+    assert.equal(await page.evaluate(() => localStorage.getItem('nekomu.household.v3')), '{');
     await page.addInitScript(() => Object.defineProperty(window, 'localStorage', {
       get() { throw new Error('Storage disabled'); },
     }));
     await page.reload();
-    await page.click('#editCats');
+    await page.click('#pickCat');
+    await page.locator('#roomCats [data-profile]').first().click();
+    await page.click('#welcomePet');
     await page.fill('#petName', 'こまち');
     await page.click('#savePets');
     assert.equal(await page.innerText('#name'), 'こまち');

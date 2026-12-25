@@ -68,15 +68,18 @@ export function checkToyContact() {
 
 export function checkSleepingFeet() {
   seed = 57;
-  // A low hock can still leave the toes hanging. Measure the lowest
-  // skinned vertex of each paw separately at both rendering distances.
-  function probes(geometry, tolerance) {
-    const { position, skinIndex, skinWeight } = geometry.attributes;
-    return [17, 21].map((bone) => {
+  // Check the cheek and each hind paw at both rendering distances.
+  // Exclude the whiskers, which can extend below the cheek.
+  function probes(level, tolerance) {
+    const { skinIndex, skinWeight, color } = regularBodies.male[level].attributes;
+    return [17, 21, 39].map((bone) => {
       const ids = [];
-      for (let i = 0; i < position.count; i++) if (skinIndex.getX(i) === bone) ids.push(i);
+      for (let i = 0; i < skinIndex.count; i++)
+        if (skinIndex.getX(i) === bone && (bone !== 39 || color.getX(i) >= 0)) ids.push(i);
       const p = V(), q = V();
       return (c) => {
+        if (bone === 39 && !c.sleepPlan.poses) return;
+        const { position } = c.body[level].attributes;
         let floor = Infinity;
         for (const i of ids) {
           p.fromBufferAttribute(position, i);
@@ -87,12 +90,12 @@ export function checkSleepingFeet() {
           }
           floor = min(floor, y * c.size);
         }
-        if (!(floor >= -0.001 && floor <= tolerance))
-          throw Error('sleeping paw ' + [c.name, bone, t - c.since, floor]);
+        if (!(floor >= -0.001 && floor <= (bone === 39 ? 0.0035 : tolerance)))
+          throw Error('sleeping contact ' + [c.name, bone, t - c.since, floor]);
       };
     });
   }
-  const checks = [...probes(nearBody, 0.0015), ...probes(farBody, 0.0035)];
+  const checks = [...probes('high', 0.0015), ...probes('low', 0.0035)];
   for (let id = 0; id < MAX_CATS; id++) {
     cats.length = 0;
     const c = addCat(false, id);
@@ -134,7 +137,7 @@ export function checkSeatedCare() {
   below.lookAt(0, 0, -0.172);
   const stage = new T.Scene(), target = new T.WebGLRenderTarget(220, 100);
   const pixels = new Uint8Array(220 * 100 * 4);
-  function contactArea(c, geometry) {
+  function draw(c, geometry, camera) {
     const body = new T.SkinnedMesh(geometry, c.model.material);
     body.bindMode = T.DetachedBindMode;
     body.bind(c.model.skeleton, M());
@@ -145,14 +148,44 @@ export function checkSeatedCare() {
     const alpha = renderer.getClearAlpha();
     renderer.setClearAlpha(0);
     renderer.setRenderTarget(target);
-    renderer.render(stage, below);
+    renderer.render(stage, camera);
     renderer.readRenderTargetPixels(target, 0, 0, 220, 100, pixels);
     renderer.setRenderTarget(null);
     renderer.setClearAlpha(alpha);
     stage.remove(body);
+  }
+  function contactArea(c, geometry) {
+    draw(c, geometry, below);
     let area = 0;
     for (let i = 3; i < pixels.length; i += 4) if (pixels[i]) area++;
     return area;
+  }
+  function checkRaisedLeg(c, geometry, side) {
+    // Clip away the torso and the opposite leg. Look at the elbow, or
+    // just beyond the knee where the raised shin clears the seated rump.
+    const hind = c.mode === 'scratch';
+    const leg = (hind ? 2 : 0) + (side > 0 ? 1 : 0);
+    const focus = joints[+hind][1].clone();
+    if (hind) focus.lerp(joints[1][2], 0.45);
+    focus.x *= side;
+    focus.applyMatrix4(c.m[7 + 4 * leg]);
+    const camera = new T.OrthographicCamera(-0.11, 0.11, 0.05, -0.05, 0.1, 0.216);
+    camera.position.copy(focus);
+    camera.position.x += side * 0.2;
+    camera.lookAt(focus);
+    function underside() {
+      draw(c, geometry, camera);
+      for (let y = 0; y < 100; y++)
+        if (pixels[4 * (220 * y + 110) + 3]) return y;
+      throw Error('missing raised leg');
+    }
+    const drop = c.coatUniforms.legDrop.value;
+    if (drop.getComponent(leg ^ 1) > 0.0001) throw Error('supporting leg sagged');
+    const hanging = underside(), saved = drop.getComponent(leg);
+    drop.setComponent(leg, 0);
+    const mm = underside() - hanging;
+    drop.setComponent(leg, saved);
+    if (mm < 5 + 3 * c.plump || mm > 18) throw Error('raised leg drop ' + [c.name, c.mode, side, mm]);
   }
   function checkSkin(c, geometry, side, frame) {
     const { position, skinIndex, skinWeight } = geometry.attributes;
@@ -200,7 +233,10 @@ export function checkSeatedCare() {
         if (frame === 21 && (c[mode] > 0.01 || c.coatUniforms.seatPressure.value < 0.75))
           throw Error('paw lifted before sitting back');
         if (![42, 54, 59, 105, 165, 216].includes(frame)) continue;
-        for (const g of [nearBody, farBody]) checkSkin(c, g, side, frame);
+        for (const g of [nearBody, farBody]) {
+          checkSkin(c, g, side, frame);
+          if (frame === (mode === 'wash' ? 59 : 54)) checkRaisedLeg(c, g, side);
+        }
       }
     }
   }
@@ -241,7 +277,7 @@ export function checkSupport() {
     check(floor > -0.001 && belly < 0.014, 'floating or buried ' + mode + ' ' + [c.plump, floor, belly]);
   }
   const start = c.p.clone();
-  for (const plump of [0, 1]) {
+  for (const [, plump] of Object.values(builds)) {
     c.plump = plump;
     checkRestContact('nap');
     c.place = shelfSpots[0];
@@ -375,6 +411,24 @@ export function checkLapping() {
   const c = cats[0];
   cats.length = 1;
   count(1);
+  // At full extension it is the back of the curled tongue that touches.
+  // Measure the drawn surface at both resolutions, including the moving tip.
+  const tongues = [c.body.high, c.body.low].map((geometry) => {
+    const { position, skinIndex } = geometry.attributes;
+    const vertices = [];
+    for (let i = 0; i < position.count; i++) if (skinIndex.getX(i) === 46) vertices.push(i);
+    if (!vertices.length) throw Error('missing tongue');
+    return () => {
+      const saved = c.model.geometry, p = V(), tip = V(0, Infinity, 0);
+      c.model.geometry = geometry;
+      for (const i of vertices) {
+        c.model.applyBoneTransform(i, p.fromBufferAttribute(position, i));
+        if (p.y < tip.y) tip.copy(p);
+      }
+      c.model.geometry = saved;
+      return c.root.localToWorld(tip);
+    };
+  });
   for (const size of [0.84, 1, 1.075]) {
     for (const kind of ['milk', 'puddle']) {
       const saucer = kind === 'milk';
@@ -395,29 +449,46 @@ export function checkLapping() {
         // Cast down the centre: the visible surface must be the liquid.
         milk.updateMatrixWorld(true);
         const ray = new T.Raycaster(pos.clone().add(V(0.003, 1, 0)), V(0, -1, 0));
-        check(ray.intersectObject(milk, true).find((hit) => hit.object !== milkRipple)?.object === milkLiquid,
+        check(ray.intersectObject(milk, true).find((hit) => !milkRipples.includes(hit.object))?.object === milkLiquid,
           'ceramic covers liquid');
       } else spawnPuddle(pos, c);
       c.drinkTarget = kind;
       act(c, 'drink', saucer ? 5.2 : 6.8);
       let touches = 0, lifts = 0;
-      const ripple = saucer ? milkRipple : waterPuddle.ripple;
-      for (let i = 0; i < 300; i++) {
+      const liquid = saucer ? milkLiquid : waterPuddle.mesh;
+      const ripple = saucer ? milkRipples[0] : waterPuddle.ripples[0];
+      let lastHit;
+      for (let i = 0; i < (saucer ? 300 : 407); i++) {
         update(1 / 60);
         pose(c, 1 / 60);
+        poseDrinking();
         if (i < 45) {
           check(ripple.material.opacity === 0, 'ripple before contact');
           continue;
         }
-        const tip = c.root.localToWorld(V(0, -0.038, 0.088).applyMatrix4(c.m[46]));
-        const level = saucer ? milkLiquid.position.y : waterPuddle.mesh.position.y;
+        const level = liquid.position.y;
+        const radius = (saucer ? 0.074 : 0.12) * liquid.scale.x;
         const phase = sin((t - c.since) * lapRate);
-        if (phase > 0.99) {
-          check(abs(tip.y - level) < 0.002, 'tongue height ' + (tip.y - level));
-          check(range(tip, pos) < (saucer ? 0.074 * milkLiquid.scale.x : 0.08), 'outside pool');
+        if (phase > 0.65) {
+          const end = tongue.position.clone().add(V(0, 0, tongue.scale.z)).applyMatrix4(c.m[55]);
+          c.root.localToWorld(end);
+          const waveCenter = ripple.getWorldPosition(V());
+          check(ripple.visible && ripple.material.opacity > 0, 'no ripple on contact');
+          for (const lowestPoint of tongues) {
+            const tip = lowestPoint();
+            check(end.y > tip.y + 0.001, 'tip did not curl back');
+            check(tip.y <= level && level - tip.y < 0.001, 'tongue height ' + (tip.y - level));
+            check(range(tip, waveCenter) < 0.009, 'ripple missed tongue');
+            check(range(tip, pos) < radius, 'outside pool');
+          }
           touches++;
         }
-        if (phase < -0.99 && tip.y > level + 0.009) lifts++;
+        if (ripple.visible) {
+          if (lastHit && phase < 0) check(range(ripple.position, lastHit) < 1e-6, 'ripple followed head');
+          check(hypot(ripple.position.x, ripple.position.z) + ripple.scale.x <= radius + 1e-6, 'ripple outside pool');
+          lastHit = ripple.position.clone();
+        }
+        if (phase < -0.99 && tongues.every(lowestPoint => lowestPoint().y > level + 0.009)) lifts++;
       }
       check(touches >= 10 && lifts >= 10, 'missing laps');
       clearPuddle();
@@ -425,4 +496,19 @@ export function checkLapping() {
       milkOwner = null;
     }
   }
+
+  // Water can land directly under the cat. Make room for the muzzle first.
+  disconnect(c);
+  c.p.set(0, 0, 0);
+  spawnPuddle(c.p, c);
+  drinkPuddle(c);
+  for (let i = 0; i < 360 && !waterPuddle.ripples[0].visible; i++) {
+    update(1 / 60);
+    pose(c, 1 / 60);
+    poseDrinking();
+  }
+  if (!waterPuddle.ripples[0].visible || !tongues.every(lowestPoint => {
+    const tip = lowestPoint();
+    return tip.y <= waterPuddle.mesh.position.y && range(tip, waterPuddle.pos) < 0.12 * waterPuddle.mesh.scale.x;
+  })) throw Error('cat failed to step clear and reach the spill');
 }

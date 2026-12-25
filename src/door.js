@@ -1,14 +1,17 @@
 // A saved order determines who should be here. The door handles one actual
 // cat at a time, even if the order changes halfway through a crossing.
 // Only the cat actually in the passage may walk beyond the room boundary.
-let requested = 5, passenger = null;
+let requested = 5, ownedCount = 0, passenger = null;
 const doorwayClip = [new T.Plane(V(1, 0, 0), 3.6)];
 renderer.localClippingEnabled = true;
 
 const homeOrder = profiles.map((p) => p.id), rank = homeOrder.slice();
 let lastResident = null;
+// Everyone who still has to pass, in either direction. The two directions
+// take turns, but nobody holds the door for long for a cat that is stuck.
+let doorTraffic = 0, lastWay = 'leave', doorFree = 0;
 function isResident(c) {
-  return c !== passenger && (rank[c.id] < requested || c === lastResident);
+  return c !== passenger && (rank[c.id] < plannedCats.length || c === lastResident);
 }
 function residents() {
   let n = 0;
@@ -25,26 +28,28 @@ function arrangeRoom() {
   // If every cat was replaced, keep one available for commands until the
   // first new resident has actually made it through the door.
   lastResident = null;
-  if (!cats.some(isResident)) lastResident = cats.find((c) => c !== passenger);
+  if (plannedCats.length && !cats.some(isResident)) lastResident = cats.find((c) => c !== passenger);
   for (const c of cats) if (isResident(c)) cancelExit(c);
   if (!selected || !isResident(selected)) select(cats.find(isResident));
 }
 function count(n, persist = true) {
-  requested = Math.round(cl(n, 1, MAX_CATS));
-  homeOrder.forEach((id, i) => { rank[id] = i; });
+  requested = Math.round(cl(n, Math.max(1,awayCats.size), roomLimit));
+  planRoom();
   arrangeRoom();
+  if (!plannedCats.length) focusMode(false);
   if (persist) saveHousehold();
   $('number').textContent = catCount(requested);
-  $('minus').disabled = requested <= 1;
-  $('plus').disabled = requested === MAX_CATS;
+  $('minus').disabled = requested <= Math.max(1,awayCats.size);
+  $('plus').disabled = requested === roomLimit;
   still = 0;
   status();
 }
 function passageParts(c) {
-  return [c.model, c.hair, c.strap, c.charm, c.shadow, ...c.paws].filter(Boolean);
+  return [c.model, c.hair, c.strap, c.charm, c.shadow, c.cheekShadow, ...c.paws].filter(Boolean);
 }
 function startPassage(c, entering) {
   passenger = c;
+  lastWay = entering ? 'enter' : 'leave';
   act(c, entering ? 'enter' : 'leave');
   c.heading = entering ? PI / 2 : -PI / 2;
   for (const part of passageParts(c)) {
@@ -54,8 +59,7 @@ function startPassage(c, entering) {
 }
 function crossDoor(c, dt) {
   const entering = c.mode === 'enter';
-  const gap = entering ? max(0, requested - cats.length) : max(0, cats.length - requested);
-  const boost = gap > 5 ? mix(1, entering ? 2.8 : 2.3, sm(5, 30, gap)) : 1;
+  const boost = doorTraffic > 5 ? mix(1, entering ? 2.8 : 2.3, sm(5, 30, doorTraffic)) : 1;
   const pace = (entering ? 0.86 * c.nature : cl(c.exit.pace, 0.64, 1.12)) * boost;
   c.speed = damp(c.speed, pace, 9, dt);
   const bend = sm(-2.92, landing.x, c.p.x);
@@ -68,14 +72,25 @@ function crossDoor(c, dt) {
 }
 function finishPassage(c) {
   passenger = null;
+  doorFree = t;
   for (const part of passageParts(c)) part.material.clippingPlanes = null;
   if (c.mode === 'leave') {
+    if (c.parcel) {
+      vanishPlush(c.parcel,2);
+      c.parcel = null;
+    }
     cats.splice(cats.indexOf(c), 1);
     c.root.visible = false;
     c.exit = null;
+    if (!isOurs(c.id)) {
+      for (const key of affinityMap.keys()) if (key.split(':').includes(String(c.id))) affinityMap.delete(key);
+      if (c.favoritePlush) c.favoritePlush.vanishAt = t + 20;
+      c.favoritePlush = c.lastPlush = null;
+    }
   } else {
     const hurry = requested - cats.length > 5;
-    go(c, choose(c, rn(hurry ? 1.8 : 1.25, 3.4), rn(0.53, 1.49)), hurry || c.habit === lively ? 'sprint' : 'walk');
+    go(c, choose(c, rn(hurry ? 1.8 : 1.25, 3.4), rn(0.53, 1.49)),
+      c.plush ? 'carry' : hurry || c.habit === lively ? 'sprint' : 'walk');
   }
   arrangeRoom();
 }
@@ -91,13 +106,13 @@ function prepareExit(c) {
     if (other.flock?.leader === c || other.snuggleWith === c) clearFlock(other);
   }
   if (c.place) return drop(c);
-  const crowdExit = cats.length - requested > 5;
+  const crowdExit = doorTraffic > 5;
   const mood = rand();
-  const rush = crowdExit || (!waking && mood < (c.habit === lively ? 0.82 : 0.26));
+  const rush = c.parcel || crowdExit || (!waking && mood < (c.habit === lively ? 0.82 : 0.26));
   const pace = rush ? 1.74 : c.habit.linger ? 0.55 : 0.82;
   const delay = crowdExit ? (waking ? rn(0.3, 0.65) : 0) : waking ? rn(1.3, 2.4) : rush ? 0 : rn(0.25, 1.1);
   c.exit = { pace: pace * c.nature, ready: t + delay, position: -1 };
-  act(c, waking ? 'stretch' : mood > 0.62 ? 'sniff' : 'wait', delay + 0.1);
+  act(c, c.parcel ? 'wait' : waking ? 'stretch' : mood > 0.62 ? 'sniff' : 'wait', delay + 0.1);
 }
 // The flap rides up over the passenger's head and back, then swings
 // shut and settles after the tail clears.
@@ -120,14 +135,23 @@ function swingFlap(dt) {
   catFlap.rotation.x = -flapSwing;
 }
 function updateDoor(dt) {
+  if (plannedCount !== requested) {
+    planRoom();
+    arrangeRoom();
+  }
   swingFlap(dt);
   if (noren.visible) moveNoren(dt);
   if (passenger && (passenger.mode === 'enter' ? passenger.p.x >= landing.x : passenger.p.x < -4.3))
     finishPassage(passenger);
+  // Our own cats are expected elsewhere at a set time, so they go first and
+  // guests on their way home come next. Strays fit in around them.
+  const urgency = (c) => (isOurs(c.id) ? 0 : c.id >= MAX_CATS ? 1 : 2);
+  const leaving = cats.filter((c) => c !== passenger && !isResident(c)).reverse()
+    .sort((a, b) => urgency(a) - urgency(b));
+  const next = plannedCats.filter((id) => !cats.some((c) => c.id === id));
+  doorTraffic = leaving.length + next.length;
   let queued = passenger?.mode === 'leave' ? 1 : 0;
-  for (let i = cats.length - 1; i >= 0; i--) {
-    const c = cats[i];
-    if (c === passenger || isResident(c)) continue;
+  for (const c of leaving) {
     const position = queued++;
     if (position >= queueSpots.length) {
       cancelExit(c);
@@ -140,14 +164,11 @@ function updateDoor(dt) {
     c.exit.closest = Infinity;
     go(c, queueSpots[position], 'doorwalk');
   }
-  if (!passenger) {
+  if (!passenger && next.length) {
+    const first = leaving[0];
+    const waiting = first?.exit && first.mode === 'doorwalk' && range(first.p, landing) < 1.1;
     // Sorted by rank after every change, so the first gap is the next arrival.
-    for (let i = 0; i < requested; i++) {
-      if (cats[i]?.id !== homeOrder[i]) {
-        addCat(true, homeOrder[i]);
-        break;
-      }
-    }
+    if (!waiting || lastWay === 'leave' || t - doorFree > 3) addCat(true, next[0]);
   }
 }
 

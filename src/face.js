@@ -2,6 +2,60 @@ const head = new T.Group(),
   wave = (v) => sm(0.22, 0.87, cos(v));
 const eyeX = 0.0258,
   eyeY = 0.0006;
+// The grey-and-white Exotic reference has about 72 px between eye centres,
+// 26 px across one eye, 8 px down to the nose and 28 px down to the mouth.
+// Use that spacing as the ruler for this head, independent of body size.
+const exoticEyeX = 0.0295, exoticEyeZ = 0.0615;
+const exoticEyeScale = 0.69;
+function exoticDepth(a, y) {
+  const orbit = hypot((a - exoticEyeX) / 0.0117, (y - eyeY) / 0.011);
+  const bridge = sm(1, 0, hypot(a / 0.016, (y - 0.004) / 0.01));
+  const tip = sm(1, 0, hypot(a / 0.011, (y + 0.005) / 0.006));
+  const pad = sm(1.25, 0, hypot((a - 0.012) / 0.016, (y + 0.018) / 0.018));
+  const groove = sm(0.004, 0, a) * sm(0.012, 0, abs(y + 0.015));
+  const chin = sm(1.2, 0, hypot(a / 0.024, (y + 0.037) / 0.013));
+  // A rounded brow above a recessed stop, with the whisker pads rising
+  // separately on each side of the nose and curving under into the chin.
+  return 0.069 - 8.5 * a * a - 7 * y * y - 0.0055 * bridge + 0.002 * tip - 0.002 * sm(1.1, 0, orbit)
+    + 0.0115 * pad - 0.0018 * groove + 0.0065 * chin;
+}
+function exoticProfile(p, o) {
+  const { y, z } = p, a = abs(p.x);
+  if (o === nose || o.material === nostril) {
+    // Tilt the leather up, recess the two nares and roll the outer wings
+    // back into the pads. Only the inner end of each slit stays visible.
+    p.x *= 1.12;
+    p.y = -0.0056 + 0.79 * (y + 0.018) - 0.0012 * sm(0.004, 0.0075, a);
+    p.z -= 0.0012 * sm(0.003, 0.0075, a);
+    if (o.material === nostril) {
+      p.z += 0.0001 - 0.0015 * sm(0.003, 0.0056, a);
+      p.y += 0.0001 + (y + 0.0189) * 0.8;
+    } else {
+      const pit = hypot((a - 0.0032) / 0.0019, (y + 0.0189) / 0.0018);
+      p.z -= 0.0012 * sm(1, 0, pit) * sm(0.071, 0.074, z);
+    }
+    return;
+  }
+  const front = sm(0.008, 0.036, z);
+  const lift = sm(0.025, 0.003, a) * sm(-0.051, -0.019, y) * sm(0.01, -0.019, y);
+  p.y += front * 0.012 * lift;
+  if (o.parent === hissMouth) return;
+  const round = sm(0.036, 0.06, a);
+  p.x *= 1 + 0.055 * round;
+  p.y += 0.003 * sm(0.015, 0.054, y) - 0.002 * round;
+  // Ease the new surface back into the temples and under the jaw. Keep
+  // the fine relief of the lip, hairs and whisker roots above the surface.
+  const region = front * sm(0.059, 0.04, a) * sm(0.05, 0.023, y) * sm(-0.053, -0.043, y);
+  const offset = z - muzzleDepth(a, y);
+  const detail = sm(0.032, 0.024, a) * sm(-0.008, -0.017, y);
+  p.z = mix(z, exoticDepth(a, p.y) + offset * detail, region);
+  if (o.material === lip) {
+    // Follow the short muzzle all the way from the nose to both corners.
+    // Reproject the seam after lifting it onto the round whisker pads.
+    p.y += 0.006 * sm(0.003, 0.017, a);
+    p.z = exoticDepth(a, p.y) + offset + 0.00045;
+  }
+}
 function facePaint({ x, y, z }) {
   let a = abs(x),
     e = hypot((a - eyeX) / 0.0154, (y - eyeY - (a - eyeX) * 0.16) / 0.0108);
@@ -51,7 +105,7 @@ const faceSurface = fur(
   ],
   facePaint,
   24700,
-  0.0078,
+  0.0058,
   'face',
   144,
   90,
@@ -79,6 +133,23 @@ const eyes = [],
 // Rings from the pupil to the lid form a single cornea. Only the inner
 // rings move with the pupil, so dilation cannot expose a gap or a second edge.
 const lidTravel = 0.009;
+// Start a little above the blink line so a single downward displacement
+// can both lift the inner corner and lower the middle of a sleeping lid.
+const sleepLidLift = 0.003;
+// Sample the same sculpted surface at a distance. Keep the original winding
+// and vertex numbers so the pupil, eyelid and jaw weights still line up.
+function coarseGrid(g, across, down, mirror = false) {
+  const stride = (g.parameters.thetaSegments ?? g.parameters.widthSegments) + 1;
+  const low = [];
+  for (let row = 0; row < g.attributes.position.count / stride - 1; row += down) {
+    for (let col = 0; col < stride - 1; col += across) {
+      const a = row * stride + col, b = a + stride * down;
+      if (mirror) low.push(a, b, b + across, a, b + across, a + across);
+      else low.push(a, b, a + across, b, b + across, a + across);
+    }
+  }
+  g.userData.lowIndex = low;
+}
 function makeEye(s) {
   const eye = group(head, s * eyeX, eyeY, 0.04875);
   eye.rotation.y = s * 0.475;
@@ -90,8 +161,8 @@ function makeEye(s) {
     [0.0045, 0.0045, 0.0032, 0x0b0d12],
     [0.00765, 0.00725, 0.00255, 0x100f14],
     [0.00785, 0.0074, 0.0025, 0x806436],
-    [0.00805, 0.00755, 0.00245, 0xefcd71],
-    [0.01355, 0.01035, 0.00145, 0xadb968],
+    [0.00805, 0.00755, 0.00245, 0xe3c780],
+    [0.01355, 0.01035, 0.00145, 0xb9bc82],
     [0.01395, 0.01062, 0.0012, 0x687951],
     [0.01425, 0.0109, 0.00095, 0x37422b],
     [0.01448, 0.01112, 0.0009, 0x261614],
@@ -103,6 +174,7 @@ function makeEye(s) {
     lens = new T.RingGeometry(0, 1, segments, rings.length - 1),
     colors = [];
   lens.userData.glare = new Float32Array(lens.attributes.position.count);
+  lens.userData.roundY = new Float32Array(lens.attributes.position.count);
   for (let [i, [rx, ry, z, tint]] of rings.entries()) {
     // Almond feline opening: slight inner-corner dip (medial canthus),
     // gentle outer lift, fuller upper lid arch, and finer lower lid rim.
@@ -124,7 +196,10 @@ function makeEye(s) {
         wx = pupil ? x : x * (1 + (nx < 0 ? 0.06 : 0.035) * corner),
         h = pupil ? y : y * taper * lidWeight + arch + slant;
       const k = i * (segments + 1) + j;
-      lens.attributes.position.setXYZ(k, rx * wx, ry * h, z - (pupil ? 0 : 0.00055 * corner + 0.00125 * y));
+      lens.userData.roundY[k] = ry * (pupil ? y : 0.93 * y + 0.07 * h);
+      // Lift the far corner of the rim clear of the rounded cheek.
+      const outer = pupil ? 0 : 0.0014 * sm(0.35, 1, nx);
+      lens.attributes.position.setXYZ(k, rx * wx, ry * h, z + outer - (pupil ? 0 : 0.00055 * corner + 0.00125 * y));
       if (!pupil) {
         // A low inner corner and nearly level lower lid, rising only at the
         // outer end. Store the signed vertical change in the head frame.
@@ -147,6 +222,9 @@ function makeEye(s) {
   attr(lens, 'color', colors);
   lens.computeVertexNormals();
   lens.userData.pupilCount = pupilRings * (segments + 1);
+  // Mirror the diagonals too. At full dilation a coarse triangle spanning
+  // the low inner corner can fold over the pupil if it leans the other way.
+  coarseGrid(lens, 4, 1, s < 0);
   mesh(eye, lens, ink);
   oval(eye, shine, -0.0036, 0.0043, 0.00326, 0.002, 0.00185, 0.00052, false);
   oval(eye, shine, -0.0007, 0.00505, 0.00335, 0.00068, 0.00072, 0.00024, false);
@@ -162,6 +240,18 @@ function makeEye(s) {
     ],
     0.00062,
   );
+  // Keep the same seam through a blink and sleep. Ease it into a shallow
+  // bowl with a fuller middle, tapering into the fur at both corners.
+  const { position, uv } = lid.geometry.attributes;
+  const drop = lid.geometry.userData.drop = new Float32Array(position.count);
+  for (let j = 0; j < position.count; j++) {
+    const t = uv.getX(j), u = 2 * t - 1;
+    const center = lid.geometry.parameters.path.getPointAt(t);
+    const y = position.getY(j);
+    const resting = -0.0038 + 0.0035 * u * u + 0.00045 * u +
+      (y - center.y) * (1.94 - 1.68 * u * u);
+    drop[j] = (sleepLidLift + (y - resting) * eye.scale.y) / lidTravel;
+  }
   lids.push(lid);
 }
 for (let s of [-1, 1]) {
@@ -172,26 +262,31 @@ for (let s of [-1, 1]) {
   fur(
     ear,
     [
-      [-0.009, 0.026, 0.021, 0, 0],
-      [0.004, 0.029, 0.021, 0, 0],
+      [-0.009, 0.015, 0.013, 0, -s * 0.004],
+      [0.004, 0.026, 0.019, 0, 0],
       [0.022, 0.021, 0.016, 0, s * 0.005],
       [0.042, 0.012, 0.01, 0, s * 0.012],
       [0.058, 0.004, 0.004, 0, s * 0.018],
       [0.06, 0, 0, 0, s * 0.019],
     ],
     (q, u, t) => {
-      let f = sm(0.41, 0.65, cos(u)) * sm(0.11, 0.4, t) * sm(0.94, 0.73, t);
-      return ginger(0.12, 0.15)
-        .lerp(ivory, sm(0.16, 0.45, cos(u)) * 0.86)
-        .lerp(C(0xe08f80), f)
-        .multiplyScalar(0.72 + 0.32 * t);
+      const inner = sm(0.62, 0.9, cos(u)) * sm(0.24, 0.43, t) * sm(0.78, 0.6, t);
+      const c = ginger(0.12, sm(0.22, 0.66, cos(u)) * 0.1);
+      // Keep red and green for the coat pattern. Negative blue measures
+      // exposed skin, fading to zero where the fur covers the rim.
+      if (inner) c.b = -inner;
+      return c;
     },
     2500,
-    0.005,
+    0.0036,
     'ear',
     48,
     30,
-    (q, u, t) => (q.z -= 0.016 * sm(0.14, 0.98, cos(u)) * sin(t * PI)),
+    (q, u, t) => {
+      // The hollow must stop short of the back as the ear narrows.
+      const hollow = 0.016 * sm(0.14, 0.98, cos(u)) * sin(t * PI);
+      q.z -= min(hollow, 1.45 * max(0, q.z));
+    },
   );
   makeEye(s);
   const onPad = (a, y) => V(s * a, y, muzzleDepth(a, y) + 0.00025);
@@ -268,14 +363,14 @@ const nose = fur(
 );
 const nostril = mat(0x64302c);
 for (let s of [-1, 1]) {
-  oval(head, nostril, s * 0.0032, -0.0189, 0.0736, 0.00095, 0.00068, 0.00055, false).rotation.z = s * 0.35;
+  oval(head, nostril, s * 0.0032, -0.0189, 0.0743, 0.00095, 0.00068, 0.00055, false).rotation.z = s * 0.35;
   line(
     head,
     nostril,
     [
-      V(s * 0.0028, -0.0191, 0.0737),
-      V(s * 0.0044, -0.0185, 0.0734),
-      V(s * 0.0059, -0.0175, 0.0725),
+      V(s * 0.0028, -0.0191, 0.0744),
+      V(s * 0.0044, -0.0185, 0.074),
+      V(s * 0.0059, -0.0175, 0.0734),
       V(s * 0.0066, -0.0167, 0.0714),
     ],
     0.00045,
@@ -326,6 +421,7 @@ for (let i = 0; i < palatePos.count; i++) {
 }
 attr(palate, 'color', palateColor);
 palate.computeVertexNormals();
+coarseGrid(palate, 2, 3);
 mesh(hissMouth, palate, 0x40101d);
 for (const side of [-1, 1]) {
   const tooth = mesh(hissMouth, new T.CylinderGeometry(0.0022, 0.0003, 0.011, 12), 0xfff3da,

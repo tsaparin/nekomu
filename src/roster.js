@@ -1,49 +1,35 @@
 // The room is suspended while the sheet is open. Keep edits in a draft
 // so Cancel and Escape also undo additions, departures and moves.
 const household = $('household');
-const coatChoices = new Map([
-  [0, tr('茶トラ')], [1, tr('サバ白')], [2, tr('黒')], [3, tr('白')],
-  [15, tr('三毛')], [13, tr('キジ白')], [19, tr('シャム')], [7, tr('ブルー')],
-]);
-const faceTemplate = document.querySelector('#editCats > svg');
+const faceTemplate = document.querySelector('#pickCat > svg');
 let draft, paintPortrait;
 
 function previewPet() {
   paintPortrait ??= createPortrait();
-  paintPortrait(draft.pets[draft.id], draft.side);
+  $('zoomPet').setAttribute('aria-pressed', draft.zoom);
+  paintPortrait(draft.pets[draft.id], draft.side, draft.zoom);
 }
+$('zoomPet').onclick = () => {
+  draft.zoom = !draft.zoom;
+  previewPet();
+};
 $('turnPet').onclick = () => {
   draft.side *= -1;
   previewPet();
 };
 
-function tryMarking(coat, marking) {
-  const pet = draft.pets[draft.id];
-  pet.history.push({ coat: pet.coat, marking: pet.marking });
-  pet.coat = coat;
-  pet.marking = marking;
-  updateChoices();
-  previewPet();
-}
-$('shuffleMark').onclick = () => {
-  const { coat } = draft.pets[draft.id];
-  tryMarking(coat, drawMarking(coat, crypto.getRandomValues(new Uint32Array(1))[0]));
-};
-$('undoMark').onclick = () => {
-  const pet = draft.pets[draft.id];
-  Object.assign(pet, pet.history.pop());
-  updateChoices();
-  previewPet();
-};
-
 function catBadge(coat, pet) {
-  const { base, dark, pattern } = profiles[coat];
+  const { base, dark, pattern } = pet?.marking ?? profiles[coat];
   const badge = faceTemplate.cloneNode(true);
   const fur = badge.querySelector('.badgeFur');
   const hex = (color) => '#' + color.toString(16).padStart(6, '0');
   fur.setAttribute('fill', hex(base));
   const chin = fur.nextElementSibling;
   const marks = badge.lastElementChild;
+  if (pet?.face === 'exotic') {
+    fur.setAttribute('d', 'M8 24Q7 18 9 11Q13 12 17 16Q24 13 31 16Q35 12 39 11Q41 18 40 24Q44 40 24 40Q4 40 8 24Z');
+    marks.setAttribute('d', 'M16 25v3m16-3v3M22 27h4l-2 2zM21 32q3-4 6 0M12 30l-7-1m7 4-6 2m30-5 7-1m-7 4 6 2');
+  }
   if (pattern === 2 || pattern === 3) {
     const patch = chin.cloneNode();
     patch.setAttribute('fill', hex(dark));
@@ -76,32 +62,189 @@ function petButton(label, action) {
   button.onclick = action;
   return button;
 }
-function updatePetLabel(row = $('petList').querySelector('[aria-pressed="true"]')) {
-  const pet = draft.pets[+row.dataset.cat];
-  const text = document.createElement('span');
-  text.textContent = displayName(pet);
-  const note = document.createElement('small');
-  note.textContent = tr(temperaments[pet.temper][0]);
-  text.append(note);
-  row.replaceChildren(catBadge(pet.coat, pet), text);
+// Keep the nameplate live. The editor has a separate draft and never
+// needs to open just to find a cat in the room.
+const catPicker = $('catPicker'), roomCats = $('roomCats');
+const compactPicker = matchMedia('(max-width: 620px), (max-height: 500px)');
+const catKinds = { family: 'うちの猫', stray: '野良猫', guest: 'よその猫' };
+// The saved order includes cats outside the room. A live cat replaces its
+// own saved entry, and the remaining residents appear once in room order.
+function listedCats() {
+  const entries = new Map(homeOrder.slice(0,ownedCount).map(id=>[id,pets[id]]));
+  for (const c of cats) {
+    // A departing cat can stay controllable until its replacement arrives.
+    if (isResident(c) && (isOurs(c.id) || strayProfiles.has(c.id) || guestOf(c.id))) entries.set(c.id,c);
+  }
+  return [...entries.values()];
 }
-// The cat list, pending edits and portrait stay in place while reading.
+function refreshPicker() {
+  if (catPicker.hidden) return;
+  const entries = listedCats();
+  const count = catCount(entries.length);
+  if ($('listCount').textContent !== count) $('listCount').textContent = count;
+  for (const [i,c] of entries.entries()) {
+    const here = c !== pets[c.id];
+    let row = roomCats.children[i];
+    if (row?.pet !== c) {
+      const fresh = document.createElement('div');
+      fresh.pet = c;
+      const button = petButton('',()=>{
+        if (!here) return openHousehold(c.id);
+        if (!cats.includes(c) || !isResident(c)) return;
+        select(c);
+        focusMode(true);
+        if (compactPicker.matches) togglePicker(false);
+        else refreshPicker();
+      });
+      button.dataset.roomCat = c.id;
+      if (!here) button.setAttribute('aria-haspopup','dialog');
+      const label = document.createElement('span');
+      label.className = 'catSummary';
+      const name = document.createElement('span');
+      name.textContent = displayName(c);
+      const kind = document.createElement('span');
+      kind.dataset.catKind = isOurs(c.id) ? 'family' : guestOf(c.id) ? 'guest' : 'stray';
+      kind.textContent = tr(catKinds[kind.dataset.catKind]);
+      label.append(name,kind,document.createElement('small'));
+      button.title = name.textContent+' · '+kind.textContent;
+      button.append(catBadge(c.coat,c),label);
+      const open = petButton('',()=>openHousehold(c.id));
+      open.title = tr('プロフィール')+' · '+button.title;
+      open.setAttribute('aria-label',open.title);
+      open.setAttribute('aria-haspopup','dialog');
+      open.setAttribute('aria-controls','household');
+      open.dataset.profile = c.id;
+      open.append($('foldCats').querySelector('svg').cloneNode(true));
+      fresh.append(button,open);
+      if (row) row.replaceWith(fresh);
+      else roomCats.append(fresh);
+      row = fresh;
+    }
+    const detail = tr(here ? labels[c.mode] || temperaments[c.temper][0] :
+      awayCats.has(c.id) ? 'お出かけ中' : '部屋の外');
+    const button = row.firstElementChild;
+    const note = button.lastElementChild.lastElementChild;
+    if (note.textContent !== detail) note.textContent = detail;
+    if (!here) continue;
+    const active = c === selected;
+    if (button.getAttribute('aria-pressed') !== String(active)) {
+      button.setAttribute('aria-pressed',active);
+      if (active) row.scrollIntoView({block:'nearest'});
+    }
+  }
+  while (roomCats.children.length > entries.length) roomCats.lastElementChild.remove();
+}
+function togglePicker(open) {
+  if (open) {
+    closeExtras();
+    keys.clear();
+  }
+  catPicker.hidden = !open;
+  $('pickCat').setAttribute('aria-expanded',open);
+  if (open) {
+    refreshPicker();
+    $('foldCats').focus({preventScroll:true});
+    roomCats.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
+  } else {
+    $('pickCat').focus({preventScroll:true});
+    roomCats.replaceChildren();
+  }
+  framePet();
+}
+$('pickCat').onclick = () => togglePicker(catPicker.hidden);
+$('foldCats').onclick = () => togglePicker(false);
+catPicker.addEventListener('keydown',e=>{
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const rows = [...roomCats.querySelectorAll('[data-room-cat]:enabled')];
+  if (!rows.length) return;
+  const i = rows.indexOf(e.target.closest('div')?.firstElementChild);
+  const next = e.key === 'ArrowDown' ? i+1 : (i > 0 ? i : rows.length)-1;
+  rows[next % rows.length].focus();
+});
+document.addEventListener('pointerdown',e=>{
+  if (!catPicker.hidden && !e.target.closest('header,dialog')) togglePicker(false);
+});
+// Keep pending edits and the portrait in place while reading.
 function setJournal(open) {
   if (open) flushJournals();
   household.classList.toggle('reading', open);
   $('journalPage').hidden = !open;
   $('petOptions').hidden = open;
-  $('houseTitle').textContent = open ? tr('うちの子手帳') : tr('うちの猫');
+  $('houseTitle').textContent = open ? tr('うちの子手帳') : tr('プロフィール');
   $('journalToggle').setAttribute('aria-expanded', open);
   $('journalToggle').lastElementChild.textContent = open ? tr('編集に戻る') : tr('うちの子手帳');
-  const changes = draft.count !== requested || draft.order.some((id, i) => id !== homeOrder[i]) ||
-    draft.pets.some((p) => ['name', 'coat', 'marking', 'temper', 'collar', 'bell'].some((k) => p[k] !== pets[p.id][k]));
-  $('savePets').hidden = open && !changes;
-  $('cancelPets').textContent = open && !changes ? tr('閉じる') : tr('キャンセル');
-  $('saveNote').textContent = tr(open
-    ? journalWarning || storageWarning || (changes ? '猫の編集はまだ保存されていません。' : 'このブラウザーに自動で記録します。')
-    : storageWarning || 'このブラウザーに保存します。');
+  showSaveNote();
 }
+function hasPetEdits() {
+  if (!household.open) return false;
+  return draft.count !== ownedCount || draft.order.some((id, i) => id !== homeOrder[i]) ||
+    draft.order.slice(0,draft.count).some(id =>
+      ['name','collar','bell'].some(k => draft.pets[id][k] !== pets[id][k]));
+}
+addEventListener('nekomu:connect', ({detail}) => {
+  canSaveHome = detail.canSave;
+  detail.connect({
+    language, catCount, hasPetEdits, notify,
+    strollCandidate,
+    readyForTrip: id => canSaveHome() && readyForTrip(cats.find(c => c.id === id)),
+    viewingRoom: () => !review && !layoutEditor.open,
+    plushLabel, closeExtras,
+    souvenirName(item) {
+      const pet = souvenirCat(item);
+      return pet ? displayName(pet) : '';
+    },
+    playSouvenir(item) {
+      if (toyInUse(item.itemId)) return 'inUse';
+      if (!toySpace()) return 'full';
+      if (review || layoutEditor.open || fight) return 'walkError';
+      pause(false);
+      dropPlushFromSky(item.kind,item);
+    },
+    bindTrips(render,take) {
+      renderTrip = render;
+      takeToyHome = take;
+      updateTripButton();
+      return (out, guests, items) => {
+        if (review || layoutEditor.open) return false;
+        updateVisits(out, guests);
+        for (const item of items) deliverSouvenir(item);
+        updateTripButton();
+        return true;
+      };
+    },
+    preview: () => ({household:{count:ownedCount, order:homeOrder.slice(0,ownedCount), cats:pets}}),
+    cat: p => displayName({ ...profiles[p.id], ...p }),
+    badge: p => catBadge(p.coat ?? p.id, { ...profiles[p.id], ...p }),
+    prepare() {
+      if ((household.open && hasPetEdits()) || !canSaveHome()) return false;
+      flushJournals();
+      saveHousehold();
+      return !storageWarning && !journalWarning && !protectSave;
+    },
+  });
+}, {once:true});
+let backupNote = '';
+function showSaveNote() {
+  const changes = hasPetEdits();
+  const removed = homeOrder.slice(0,ownedCount).filter(id=>draft.order.indexOf(id) >= draft.count);
+  $('savePets').hidden = !changes;
+  $('backToCats').hidden = changes;
+  $('cancelPets').textContent = tr(changes ? 'キャンセル' : '閉じる');
+  $('saveNote').textContent = storageWarning || journalWarning ||
+    (removed.length ? tr('保存すると「{0}」をうちの猫から外します。', removed.map(id=>displayName(pets[id])).join(' · ')) :
+      changes ? tr('猫の編集はまだ保存されていません。') : tr(backupNote || 'このブラウザーに自動で記録します。'));
+}
+addEventListener('nekomu:backup', ({ detail }) => {
+  backupNote = {
+    ready: '迎えた猫を自動で預けます。',
+    saved: '迎えた猫を預けました。',
+    offline: '預け入れを再試行します。',
+    conflict: '預け入れを停止しました。端末の記録は残ります。',
+  }[detail] || detail?.message || '';
+  if (household.open) showSaveNote();
+});
 $('journalToggle').onclick = () => {
   setJournal($('journalPage').hidden);
   showPet(draft.id);
@@ -171,18 +314,61 @@ function showJournal(pet) {
   if (!recent.length) notes.append(label('li', tr('最初のひとこまは何かな。なでてみたり、窓辺に誘ったりしてみましょう。')));
 }
 
-function showPet(id) {
+let renderTrip;
+function updateTripButton() {
+  if (!household.open || !draft) return;
+  const pet = draft.pets[draft.id];
+  const location = draft.id >= MAX_CATS ? 'よその猫' : awayCats.has(draft.id) ? 'お出かけ中' :
+    household.classList.contains('detached') ? '部屋の外' : '';
+  $('petInfo').textContent = [location,pet.sex,['左利き','両利き','右利き'][pet.pawBias+1]]
+    .filter(Boolean).map(label=>tr(label)).join(' · ');
+  const canRemove = isOurs(draft.id) && draft.count > 1 && !awayCats.has(draft.id);
+  $('sendOut').hidden = $('sendOut').disabled = !canRemove;
+  if (renderTrip && isOurs(draft.id)) renderTrip(draft.id);
+  else $('outing').hidden = true;
+}
+
+function showPet(id, follow = false) {
   draft.id = id;
   const pet = draft.pets[id];
   const index = draft.order.indexOf(id);
-  for (const row of $('petList').children) row.setAttribute('aria-pressed', +row.dataset.cat === id);
-  $('petList').children[index].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const family = index >= 0 && index < draft.count, naming = family && !isOurs(id);
+  if (follow) {
+    const target = cats.find(c=>c.id===id && isResident(c));
+    household.classList.toggle('detached',!target);
+    if (target) {
+      select(target);
+      focusMode(true);
+    }
+  }
+  $('prevProfile').hidden = $('nextProfile').hidden = draft.sequence.length < 2;
   document.querySelector('.petEditor').scrollTop = 0;
+  household.classList.toggle('meeting', !family);
+  if ((!family || naming) && !$('journalPage').hidden) setJournal(false);
+  $('journalToggle').hidden = !family || naming;
+  $('meetPet').hidden = family || !draft.encounters.includes(id);
+  $('welcomePet').disabled = draft.count >= ownedLimit;
+  $('welcomePet').textContent = tr(draft.count >= ownedLimit ? '全員います' : '＋ 迎える');
+  $('journalName').textContent = displayName(pet);
+  $('journalName').hidden = naming;
+  $('nameLabel').hidden = $('petName').hidden = $('petName').readOnly = !naming;
   $('petName').value = displayName(pet);
-  $('petName').placeholder = displayName(profiles[id]);
+  $('petAccessories').hidden = !family;
+  $('petActions').hidden = !family || draft.count < 2;
+  $('petPosition').textContent = (index+1)+' / '+draft.count;
+  $('petTemper').textContent = tr(temperaments[pet.temper][0]);
+  $('petTraits').replaceChildren();
+  for (const [key,value] of [['顔立ち',faceShapes[pet.face]],['体形',builds[pet.build][0]]]) {
+    const trait = document.createElement('span');
+    trait.textContent = tr(key)+' '+tr(value);
+    $('petTraits').append(trait);
+  }
+  $('petName').placeholder = displayName(profiles[pet.id]);
   const toy = pet.favorite;
-  $('petInfo').textContent = tr(pet.sex) + '　' + [tr('左利き'), tr('両利き'), tr('右利き')][pet.pawBias + 1] +
-    (toy ? '\n♥ ' + plushLabel(toy) : '');
+  updateTripButton();
+  framePet();
+  $('favoriteToy').hidden = !toy;
+  $('favoriteToy').textContent = toy ? '♥ ' + plushLabel(toy) : '';
   if (!$('journalPage').hidden) {
     showJournal(pet);
     previewPet();
@@ -190,33 +376,15 @@ function showPet(id) {
   }
   $('moveEarlier').disabled = index === 0;
   $('moveLater').disabled = index === draft.count - 1;
-  $('sendOut').disabled = draft.count === 1;
-  const choices = new Map(coatChoices);
-  if (!choices.has(id)) choices.set(id, tr('元の柄'));
-  $('coats').replaceChildren();
-  for (const [coat, name] of choices) {
-    const button = petButton(name, () => {
-      if (pet.coat === coat) return;
-      // Picking a different palette and coming back must recover the same draw.
-      const last = pet.history.findLast((item) => item.coat === coat);
-      tryMarking(coat, last?.marking ?? null);
-    });
-    button.prepend(catBadge(coat));
-    button.dataset.coat = coat;
-    $('coats').append(button);
-  }
   updateChoices();
   previewPet();
 }
 function updateChoices() {
   const pet = draft.pets[draft.id];
-  $('undoMark').disabled = !pet.history.length;
   for (const b of $('collars').children) b.setAttribute('aria-pressed', b.dataset.collar === (pet.collar ?? ''));
   $('petBell').disabled = !pet.collar;
   $('petBell').setAttribute('aria-pressed', pet.bell);
-  for (const b of $('coats').children) b.setAttribute('aria-pressed', +b.dataset.coat === pet.coat);
-  for (const b of $('tempers').children) b.setAttribute('aria-pressed', b.dataset.temper === pet.temper);
-  updatePetLabel();
+  showSaveNote();
 }
 for (const [id, [name, color]] of [['', [tr('なし')]], ...collarColors]) {
   const button = petButton(color ? '' : name, () => {
@@ -238,75 +406,110 @@ $('petBell').onclick = () => {
   updateChoices();
   previewPet();
 };
-for (const [key, [name]] of Object.entries(temperaments)) {
-  const button = petButton(name, () => {
-    draft.pets[draft.id].temper = key;
-    updateChoices();
-  });
-  button.dataset.temper = key;
-  $('tempers').append(button);
-}
 
-function renderRoster(id) {
-  $('petCount').textContent = catCount(draft.count);
-  $('petList').replaceChildren();
-  $('candidate').replaceChildren();
-  for (const [i, catId] of draft.order.entries()) {
-    const pet = draft.pets[catId];
-    if (i >= draft.count) {
-      $('candidate').add(new Option(displayName(pet) + ' ・ ' + tr(temperaments[pet.temper][0]), catId));
-      continue;
-    }
-    const row = petButton('', () => showPet(catId));
-    row.dataset.cat = catId;
-    updatePetLabel(row);
-    $('petList').append(row);
-  }
-  const full = draft.count === MAX_CATS;
-  if (full) $('candidate').add(new Option(tr('全員います')));
-  $('candidate').disabled = $('welcomePet').disabled = full;
-  showPet(id);
+// Navigate the same list without discarding pending changes. Visitors use
+// temporary IDs outside the saved order, even if their original IDs match.
+function stepProfile(step) {
+  const ids = draft.sequence;
+  showPet(ids[(ids.indexOf(draft.id)+step+ids.length)%ids.length],true);
 }
-
-$('editCats').onclick = () => {
+$('prevProfile').onclick = () => stepProfile(-1);
+$('nextProfile').onclick = () => stepProfile(1);
+function openHousehold(id) {
+  const sequence = listedCats().map(c=>c.id);
+  if (!sequence.includes(id)) return;
+  togglePicker(false);
   keys.clear();
   closeExtras();
-  draft = { pets: pets.map((p) => ({ ...p, history: [] })), order: homeOrder.slice(), count: requested, side: 1 };
+  const encounters = sequence.filter(i=>strayProfiles.has(i));
+  draft = { pets: pets.map(p => ({...(strayProfiles.get(p.id) ?? p)})),
+    order:homeOrder.slice(), count:ownedCount, size:requested, sequence, encounters, side:1, zoom:false };
+  for (const [i,guest] of guestCats) draft.pets[i] = guest.profile;
   setJournal(false);
   household.showModal();
-  renderRoster(rank[selected.id] < requested ? selected.id : homeOrder[0]);
+  showPet(id,true);
+}
+// Keep the actual cat centred in the uncovered part of the room.
+function framePet() {
+  if (household.open && !household.classList.contains('detached')) {
+    const box = household.getBoundingClientRect();
+    const below = matchMedia('(max-width:760px) and (orientation:portrait)').matches;
+    camera.setViewOffset(innerWidth,innerHeight,below ? 0 : -box.right/2,
+      below ? (innerHeight-box.top)/2 : 0,innerWidth,innerHeight);
+  } else if (!catPicker.hidden && !overview && !compactPicker.matches) {
+    const panel = catPicker.parentElement;
+    camera.setViewOffset(innerWidth,innerHeight,-(panel.offsetLeft+panel.offsetWidth)/2,0,innerWidth,innerHeight);
+  } else if (camera.view?.enabled) camera.clearViewOffset();
+  still = 0;
+}
+household.addEventListener('close', framePet);
+$('backToCats').onclick = () => {
+  household.close();
+  togglePicker(true);
+  roomCats.querySelector('[data-profile="'+draft.id+'"]')?.focus();
 };
 $('petName').oninput = (e) => {
+  if ($('petName').readOnly) return;
   draft.pets[draft.id].name = e.target.value.trim() || profiles[draft.id].name;
-  updatePetLabel();
 };
 function movePet(step) {
   const i = draft.order.indexOf(draft.id);
   draft.order.splice(i, 1);
   draft.order.splice(i + step, 0, draft.id);
-  renderRoster(draft.id);
+  showPet(draft.id);
 }
 $('moveEarlier').onclick = () => movePet(-1);
 $('moveLater').onclick = () => movePet(1);
 $('sendOut').onclick = () => {
+  $('removeTitle').textContent = tr('「{0}」をうちの猫から外しますか？',displayName(draft.pets[draft.id]));
+  $('removePet').showModal();
+};
+$('cancelRemove').onclick = () => $('removePet').close();
+$('confirmRemove').onclick = () => {
+  $('removePet').close();
   const i = draft.order.indexOf(draft.id);
-  draft.order.splice(i, 1);
+  if (draft.count <= 1 || awayCats.has(draft.id) || !isOurs(draft.id)) return;
+  if (i < draft.size) draft.size = Math.max(1,draft.size-1);
+  draft.order.splice(i,1);
   draft.count--;
-  draft.order.splice(draft.count, 0, draft.id);
-  renderRoster(draft.order[min(i, draft.count - 1)]);
+  draft.order.push(draft.id);
+  draft.sequence = draft.sequence.filter(id=>id!==draft.id);
+  showPet(draft.order[min(i,draft.count-1)],true);
+  $('cancelPets').focus();
 };
 $('welcomePet').onclick = () => {
-  const id = +$('candidate').value;
-  draft.order.splice(draft.order.indexOf(id), 1);
-  draft.order.splice(draft.count, 0, id);
-  draft.count++;
-  renderRoster(id);
+  const id = draft.id;
+  if (draft.count >= ownedLimit || !draft.encounters.includes(id) || draft.order.indexOf(id) < draft.count) return;
+  draft.order.splice(draft.order.indexOf(id),1);
+  draft.order.splice(draft.count++,0,id);
+  showPet(id);
+  $('petName').focus();
+  $('petName').select();
 };
 $('cancelPets').onclick = () => household.close();
 $('savePets').onclick = () => {
-  for (const pet of draft.pets) editPet(pet);
+  if (Array.from(awayCats.keys()).some(id => draft.order.indexOf(id) >= draft.count)) {
+    $('saveNote').textContent = tr('お出かけ中');
+    return;
+  }
+  const family = draft.order.slice(0,draft.count);
+  const released = homeOrder.slice(0,ownedCount).filter(id => !family.includes(id));
+  for (const id of family) {
+    if (!isOurs(id)) {
+      const toy = pool[id]?.favoritePlush;
+      pets[id].favorite = toy ? {itemId:toy.itemId,kind:toy.kind,side:toy.side,outfit:toy.outfit} : null;
+    }
+    editPet(draft.pets[id]);
+  }
   homeOrder.splice(0, MAX_CATS, ...draft.order);
-  count(draft.count);
+  ownedCount = draft.count;
+  if (released.length) {
+    for (const id of released) {
+      pets[id] = {...profiles[id],temper:habitKey(profiles[id]),marking:null,collar:null,bell:false,favorite:null};
+    }
+  }
+  count(draft.size);
+  if (released.length && !storageWarning && !protectSave && canSaveHome()) forgetResidents(released);
   const c = pool[draft.id];
   if (c && c !== selected && cats.includes(c) && isResident(c)) select(c);
   household.close();

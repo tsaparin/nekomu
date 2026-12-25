@@ -4,18 +4,21 @@ const motionClips = {
   tower:   { seconds: 6.4, angle: -1.29, distance: 2.25 },
   steps:   { seconds: 5.35, angle: 1.26, distance: 2.22 },
   bed:     { seconds: 4.15, angle: 0.29, elevation: 0.42, distance: 1.82 },
-  sit:     { seconds: 2.8, angle: -0.94 },
-  loaf:    { seconds: 4, angle: 0.93 },
-  sideSit: { seconds: 4, angle: 0.71, elevation: 0.54 },
-  listen:  { seconds: 7.4, angle: 1.13, elevation: 0.59 },
+  leapOver:   { seconds: 3.05, pair: true, hz: 120, elevation: 0.19, distance: 2.14 },
+  nudgeAside: { seconds: 8.8, pair: true, angle: 0.32, elevation: 0.72, distance: 1.96 },
+  idle:    { seconds: 11, angle: -1.03, elevation: 0.14, distance: 1.12, focus: V(0, 0.205, 0) },
+  sit:     { seconds: 5.2, angle: -1.12, elevation: 0.19, distance: 1.36 },
+  loaf:    { seconds: 6.6, angle: 0.29, elevation: 0.35, distance: 1.4, focus: V(0, 0.086, 0.16) },
+  sideSit: { seconds: 4, angle: 0.32, elevation: 0.4, distance: 1.05 },
+  listen:  { seconds: 7.4, angle: 0.42, elevation: 0.41 },
   roll:    { seconds: 10.5, angle: 1.18, elevation: 0.94, distance: 1.38 },
-  nap:     { seconds: 6.5, angle: 0.59, elevation: 1.1, distance: 1.54 },
+  nap:     { seconds: 13.4, angle: 2.12, elevation: 0.34, distance: 1.54 },
   stretch: { seconds: 4.8, angle: 1.16, distance: 1.36 },
   tail:    { seconds: 4.8, angle: 2.17, distance: 1.52 },
   stare:   { seconds: 3.3, angle: -0.31 },
   flehmen: { seconds: 4.2, angle: 0.48, elevation: 0.17, distance: 1.19 },
   eat:     { seconds: 3.7, angle: 0.88 },
-  drink:   { seconds: 4.2, angle: 1.23, elevation: 0.14 },
+  drink:   { seconds: 4.2, angle: 1.23, elevation: 0.19, distance: 1.04 },
   box:     { seconds: 3.95 + BOX_OUT, angle: -0.47, elevation: 0.48, distance: 1.63 },
   claw:    { seconds: 4.9, angle: -0.18, distance: 1.44 },
   litter:  { seconds: LITTER_TOTAL, angle: 2.1, elevation: 0.45, distance: 1.66 },
@@ -28,11 +31,12 @@ const motionClips = {
   punch:   { seconds: 6.4, angle: 0.25 },
   knock:   { seconds: 2.18, elevation: 0.45, distance: 1.51 },
   bump:    { seconds: 2.18, elevation: 0.45, distance: 1.51 },
+  bonk:    { seconds: 3.86, pair: true, elevation: 0.21, distance: 1.64 },
   shoji:   { hz: 120, angle: 0.74, elevation: 0.19 },
   flick:   { seconds: 6, angle: -0.62, distance: 1.48 },
   wand:    { seconds: 6.55, angle: -0.72, distance: 1.46 },
   pet:     { seconds: 7.15, angle: 0.58, distance: 1.31 },
-  carry:   { seconds: 4.4, angle: 0.65, distance: 1.39 },
+  carry:   { seconds: 5.85, angle: 0.9, elevation: 0.24, distance: 1.39 },
   hug:     { seconds: 5, angle: 0.77, elevation: 0.64 },
   groom:      { seconds: 4.4, pair: true, elevation: 0.42 },
   snuggle:    { seconds: 4, pair: true, elevation: 1.32, distance: 1.43 },
@@ -44,10 +48,11 @@ const motionClips = {
   spat:    { seconds: 18, pair: true, elevation: 0.72, distance: 1.8 },
   pursue:  { seconds: 3, pair: true, elevation: 0.62, distance: 1.96 },
   tug:     { seconds: tugDuration + tugRecovery, pair: true, elevation: 0.49, distance: 1.72 },
+  treat:   { seconds: 3.15, pair: true, elevation: 0.31, distance: 1.35, hz: 120, focus: V(0, 0.17, 0) },
   spar:    { seconds: sparDuration, pair: true, elevation: 0.3, angle: -0.24, distance: 1.98, focus: V(0, 0.34, 0), hz: 120 },
   wrestle: { seconds: sparDuration + wrestleDuration, pair: true, elevation: 0.83, distance: 1.52, trim: 1.75, hz: 120 },
 };
-let clipWindow, clipSparrow, clipDrop;
+let clipWindow, clipSparrow, clipDrop, clipPlushShadow;
 function windowForClips() {
   if (clipWindow) return;
   clipWindow = group();
@@ -132,6 +137,12 @@ function stageTunnel(stage, clip, a, b, place) {
   stage.show = index => poseTube(rig, ...springs[index]);
 }
 
+function bonkClip(action) {
+  if (action === 'ball') return { prop: action, seconds: 2.05, angle: -1.16, elevation: 0.23, distance: 1.78 };
+  const chase = action === 'chase';
+  return { ...motionClips.bonk, chase, prop: chase ? 'frame' : action, seconds: chase ? 6.24 : motionClips.bonk.seconds };
+}
+
 function shojiClip(action) {
   const views = {
     climb: { seconds: 3.04, distance: 1.86, focus: V(-0.15, 0.39, 0.11) },
@@ -187,6 +198,79 @@ function stageShoji(stage, clip, cat, place) {
   stage.dispose = () => clearShojiTears(panel);
 }
 
+function treatClip(action) {
+  const clip = { ...motionClips.treat, action };
+  const drinking = action === 'milk' || action === 'milkTrio';
+  if (drinking || action === 'share' || action === 'trio') {
+    const trio = action === 'trio' || action === 'milkTrio';
+    // Include the first face wash after the last bite or lap.
+    const seconds = (trio ? 4.1 : 4.55) + (drinking ? 0.55 : 0);
+    return { ...clip, share: true, trio, drinking, seconds,
+      elevation: trio ? 0.85 : 0.48, distance: trio ? 1.82 : 1.47 };
+  }
+  return action === 'push' ? { ...clip, elevation: 0.52, angle: 0.18, focus: V(0, 0.16, -0.15) } : clip;
+}
+
+// Start with one cat already eating. Use the room's own approach,
+// shared portion and contact motions, with the cast and outcome fixed.
+function stageTreat(stage, clip, a, b, place) {
+  const meal = clip.drinking ? milkDrop : foodDrop;
+  const { dish, owner, active, exclusive, left, sharing } = meal;
+  stage.restore = () => Object.assign(meal, { owner, active, exclusive, left, sharing });
+  Object.assign(meal, { owner: a, active: false, exclusive: false, sharing: 0 });
+  fillDish(meal);
+  dish.position.set(0, 0, 0);
+  dish.rotation.y = 0;
+  setDishHeight(meal, 1);
+  if (clip.drinking) a.drinkTarget = 'milk';
+  stage.after = dt => stepMeal(meal, dt);
+  if (clip.share) {
+    // Leave a gap towards the camera. A third diner approaches from the
+    // far side a little later, with its own place at the rim.
+    const angle = clip.trio ? PI / 3 : TAU / 3;
+    const seat = ahead(dish.position, -angle, 0.31 * a.size);
+    place(a, seat.x, seat.z, PI - angle, meal.mode);
+    for (const [i, guest] of cats.slice(1).entries()) {
+      const dir = i ? PI : angle;
+      const rim = ahead(dish.position, dir, 0.323 * guest.size);
+      const start = ahead(rim, dir, i ? 0.64 : 0.34);
+      place(guest, start.x, start.z, dir - PI, 'walk');
+      approachMeal(guest, meal, rim);
+    }
+    return;
+  }
+  const angle = clip.action === 'push' ? PI - 0.39 : clip.action === 'hiss' ? 2.06 : PI / 2;
+  const seat = ahead(food.position, -angle, 0.3 * a.size);
+  const rim = ahead(food.position, angle, 0.318 * b.size);
+  const approach = ahead(rim, angle, 0.52);
+  place(a, seat.x, seat.z, PI - angle, 'eat');
+  place(b, approach.x, approach.z, angle - PI, 'walk');
+  go(b, rim);
+  stage.before = () => {
+    if (foodDrop.exclusive || range(b.p, rim) > 0.19) return;
+    contestMeal(foodDrop, b, a, rim, clip.action);
+    const plan = a.foodFight;
+    if (plan.kind === 'swat') review.impacts = [Math.round((t + plan.entry + plan.retreat.start) * clip.hz) - 1];
+  };
+}
+
+function treatPhase(c) {
+  if (review.clip.share) {
+    if (c.mode === 'wash') return '毛づくろい';
+    const diners = cats.filter(cat => cat.mode === c.mode).length;
+    if (review.clip.drinking) return diners === 3 ? '3匹でミルク' : diners === 2 ? '2匹でミルク' : 'ミルクをぺろぺろ';
+    return diners === 3 ? '3匹で食べる' : diners === 2 ? '仲良く食べる' : 'おやつを食べる';
+  }
+  const plan = c.foodFight;
+  if (!plan) return foodDrop.exclusive ? 'おやつを独り占め' : 'おやつを食べる';
+  const beat = t - plan.start - plan.entry;
+  if (beat < 0.03) return '鼻先に割り込む';
+  if (beat > 0.57) return 'おやつを独り占め';
+  if (plan.kind === 'swat') return '猫パンチ';
+  if (plan.kind === 'push') return '肩で押しのける';
+  return '威嚇中…';
+}
+
 function fightClip(prank) {
   if (prank === 'spar') return motionClips.spar;
   const clip = { prank, pair: true, hz: 120, elevation: 0.32 };
@@ -223,7 +307,8 @@ function stageClip(stage, kind, clip, a, b, place) {
     stage.remove = copy;
     return copy;
   }
-  place(a, 0, 0, 0);
+  place(a, 0, 0, 0, kind === 'idle' ? 'sit' : 'wait');
+  if (clip.prop === 'ball') kind = 'ball';
   if (clip.snatch) kind = 'snatch';
   else if (clip.prank) {
     const { spot, prank } = clip, above = prank === 'swoop', sofa = prank === 'sofa';
@@ -248,6 +333,70 @@ function stageClip(stage, kind, clip, a, b, place) {
     return;
   }
   switch (kind) {
+    case 'leapOver':
+    case 'nudgeAside': {
+      place(b, 0, 0, 0, 'nap');
+      b.sleepPlan.poses = null;
+      b.since = -3;
+      pose(b, 1);
+      const depth = napExtent(b, side);
+      const takeoff = depth + 0.59 * a.size;
+      place(a, -takeoff - 0.37, 0, side, 'walk');
+      go(a, V(1.12, 0, 0));
+      // Fix the choice and the free space, leaving takeoff, contact and
+      // the wait for the sleeper to clear the path to the normal simulation.
+      stage.before = () => {
+        // A small visitor needs to aim at the flank before starting a sidestep.
+        if (a.p.x < (kind === 'leapOver' ? -takeoff : -0.84)) return;
+        stage.before = null;
+        startSleeperPass(a, b, kind === 'leapOver'
+          ? { landing: V(depth + 0.52 * a.size, 0, 0) }
+          : { exit: ahead(b.p, side - 1.36, 0.94) });
+      };
+      // End the short walk before arrival can choose another activity.
+      if (kind === 'nudgeAside') stage.after = () => {
+        if (b.mode === 'walk' && b.p.z > 0.66) act(b, 'wait', 12);
+      };
+      break;
+    }
+    case 'idle':
+      a.idleMotion.sequence = [
+        { kind: 'whiskers', at: 1.5, duration: 0.66, side: -1, strength: 1 },
+        { kind: 'shift', at: 3.2, duration: 2.75, side: -1, strength: 1 },
+        { kind: 'ripple', at: 7, duration: 0.6, side: -1, strength: 1 },
+        { kind: 'whiskers', at: 9.1, duration: 0.52, side: 1, strength: 0.8 },
+      ];
+      break;
+    case 'sit':
+      // Let the room's gait finish a real step, then resume toward the same goal.
+      act(a, 'walk', duration);
+      stage.before = (dt) => {
+        if (t >= 1.08 && t - dt < 1.08) act(a, 'sit', duration);
+        if (t >= 3.88 && t - dt < 3.88) act(a, 'walk', duration);
+      };
+      break;
+    case 'sideSit':
+      // Two soft sounds from opposite sides, each during a held gaze.
+      act(a, kind, duration);
+      stage.before = (dt) => {
+        if (t >= 1.4 && t - dt < 1.4) hearNoise(a, V(-1, 0.24, 0.15), 0.36, true);
+        if (t >= 2.64 && t - dt < 2.64) hearNoise(a, V(1, 0.24, 0.15), 0.42, true);
+      };
+      break;
+    case 'loaf':
+      // After two quiet looks, roll a ball across the folded paws.
+      // Only the demonstration's velocity is visible to the gaze solver.
+      use([ball, ballAO]);
+      act(a, kind, duration);
+      stage.before = () => {
+        const u = cl((t - 3.3) / 1.9);
+        const travel = 1.92 * u * (2 - u);
+        stage.ballSpeed = u > 0 ? 2 * 1.92 * (1 - u) / 1.9 : 0;
+        ball.position.set(-1.4 + travel, 0.04, 0.44);
+        ball.rotation.set(0, 0, -travel / 0.04);
+        ballAO.position.set(ball.position.x, 0.003, ball.position.z);
+      };
+      break;
     case 'tunnel':
       stageTunnel(stage, clip, a, b, place);
       break;
@@ -323,7 +472,11 @@ function stageClip(stage, kind, clip, a, b, place) {
       break;
     }
     case 'nap':
-      startFloorNap(a, { seconds: 4.9, manual: true });
+      startFloorNap(a, { seconds: clip.seconds, manual: true, dreams: [
+        { at: 1.85, side: 1, kind: 'nibble' },
+        { at: 4.44, side: -1, kind: 'catch' },
+        { at: 6.95, side: 1, kind: 'startle' },
+      ] });
       break;
     case 'flehmen':
       act(a, 'sniff', 2);
@@ -335,6 +488,13 @@ function stageClip(stage, kind, clip, a, b, place) {
       gazeState(a).starePoint = V(-0.88, 1.75, 2.1);
       act(a, kind, duration);
       break;
+    case 'treat':
+      if (clip.drinking) {
+        use([milk], [milkLiquid, ...milkRipples, milkAO]);
+        stage.posed = poseDrinking;
+      } else use([food], [bits, foodAO]);
+      stageTreat(stage, clip, a, b, place);
+      break;
     case 'eat':
       use([food], [bits]);
       food.position.set(0, 0, 0.297);
@@ -342,9 +502,9 @@ function stageClip(stage, kind, clip, a, b, place) {
       act(a, kind, duration);
       break;
     case 'drink':
-      use([milk], [milkLiquid, milkRipple]);
-      milk.position.set(0, 0, 0.297);
-      milkRipple.material.opacity = 0;
+      use([milk], [milkLiquid, ...milkRipples]);
+      milk.position.set(0, 0, 0.304 * a.size);
+      stage.posed = poseDrinking;
       a.drinkTarget = 'milk';
       act(a, kind, duration);
       stage.after = () => {
@@ -382,10 +542,19 @@ function stageClip(stage, kind, clip, a, b, place) {
     }
     case 'ball':
     case 'mouse': {
-      const saved = [ballOwner, vel, shots, ballSkyDrop, mouseMode, mouseDir, scamper];
-      stage.restore = () => { [ballOwner, vel, shots, ballSkyDrop, mouseMode, mouseDir, scamper] = saved; };
+      const saved = [ballOwner, vel, shots, ballSkyDrop, ballDriftPhase, mouseMode, mouseDir, scamper];
+      stage.restore = () => { [ballOwner, vel, shots, ballSkyDrop, ballDriftPhase, mouseMode, mouseDir, scamper] = saved; };
       mouseMode = kind === 'mouse';
       use([mouseMode ? mouseToy : ball, ballAO], mouseMode ? [ball] : []);
+      stage.before = throwStep;
+      if (clip.prop === 'ball') {
+        ballOwner = null;
+        ballSkyDrop = true;
+        ballDriftPhase = 0;
+        vel = V(0, -0.38, 0);
+        ball.position.set(-0.04, 2.45, 0.17 * a.size);
+        break;
+      }
       ballOwner = a;
       vel = V();
       ballSkyDrop = false;
@@ -396,15 +565,16 @@ function stageClip(stage, kind, clip, a, b, place) {
       if (mouseMode) mouseToy.rotation.set(0, side, 0);
       place(a, -0.57, 0, side);
       act(a, 'stalk', 1.1);
-      stage.before = throwStep;
       break;
     }
+    case 'bonk':
     case 'knock':
     case 'bump': {
       // Copy the bookcase without its props. A broken or missing vase in
       // the room must remain broken after watching the intact one here.
       const bump = kind === 'bump';
-      const source = shelfProps.find(p => p.id === (bump ? 'vase' : 'toy'));
+      const id = kind === 'bonk' ? clip.prop : bump ? 'vase' : 'toy';
+      const source = shelfProps.find(p => p.id === id);
       const { shelf, top } = source.spot;
       const copy = shelf.clone(false);
       for (const o of shelf.children) {
@@ -413,19 +583,47 @@ function stageClip(stage, kind, clip, a, b, place) {
       scene.add(copy);
       const g = group(copy);
       g.position.copy(source.home);
+      const p = { ...source, state: 'ready', group: g, world: copy, deflection: null };
       for (const o of source.group.children) {
         const child = o.clone();
+        if (o === source.bouquet) p.bouquet = child;
+        if (o === source.water) p.water = child;
         if (o === source.bouquet || o === source.water) child.visible = true;
         g.add(child);
       }
-      use([copy], [g]);
       stage.remove = copy;
-      const p = { ...source, state: 'ready', group: g, world: copy };
       place(a, top.x, top.z, yaw(top, p.target) + (bump ? p.side * 0.42 : 0));
       a.p.y = top.y;
       a.place = p.spot;
       startKnock(a, p, bump ? 'bump' : 'paw');
-      stage.after = () => shelfMotion(p);
+      if (kind === 'bonk') {
+        // The room's fragments may already be on the floor or mid-repair.
+        p.reaction = { toy: 'startled', vase: 'hurt', pot: 'hurt', frame: 'angry' }[id];
+        p.chase = clip.chase;
+        p.shadow = source.shadow.clone();
+        p.shadow.material = source.shadow.material.clone();
+        stage.dispose = () => p.shadow.material.dispose();
+        copy.add(p.shadow);
+        p.debris = group(copy);
+        p.debris.visible = false;
+        const clonePart = part => {
+          const mesh = part.mesh.clone();
+          p.debris.add(mesh);
+          return { ...part, mesh };
+        };
+        p.pieces = source.pieces.map(clonePart);
+        p.splashes = source.splashes?.map(clonePart);
+        use([copy], [g, p.shadow, p.debris, ...p.debris.children, p.bouquet, p.water].filter(Boolean));
+        const dir = shelf.rotation.y - p.side * 1.26;
+        const below = copy.localToWorld(V(p.home.x + p.side * 0.05, 0, p.home.z + 0.62));
+        const q = ahead(below, dir, -0.2 * b.size);
+        place(b, q.x, q.z, dir);
+        const props = [p];
+        stage.after = dt => stepProps(dt, props);
+      } else {
+        use([copy], [g]);
+        stage.after = () => shelfMotion(p);
+      }
       break;
     }
     case 'punch': {
@@ -469,10 +667,14 @@ function stageClip(stage, kind, clip, a, b, place) {
     case 'snatch':
     case 'tug': {
       const root = group(), model = plushModel('bunny');
-      root.add(model);
       stage.remove = root;
-      if (kind !== 'tug') use([root]);
-      const p = { root, model, kind: 'bunny', height: 0.04, side: 0, biteAt: null, floorQ: rot(-side, 0) };
+      const p = plushPiece('bunny', model, 0, { root });
+      if (kind === 'hug') p.foldedEar = model.getObjectByName(a.id % 2 ? 'earRight' : 'earLeft');
+      if (kind === 'carry') {
+        clipPlushShadow ??= plushShadow(scene);
+        p.shadow = clipPlushShadow;
+        use([root, p.shadow]);
+      } else if (kind !== 'tug') use([root], p.foldedEar ? [p.foldedEar] : []);
       if (kind === 'snatch') {
         place(b, -0.49, 0.15, side);
         if (clip.snatch === 'rear') place(a, -1.07, -0.31, 1.62);
@@ -487,11 +689,12 @@ function stageClip(stage, kind, clip, a, b, place) {
         act(a, 'plushNap', 30);
       } else if (kind === 'carry') {
         a.plush = p;
-        root.position.set(0, p.height, 0.287);
+        p.floorQ = plushFloorQ(p, 0);
+        root.position.set(0, p.height, plushReach * a.size);
         root.quaternion.copy(p.floorQ);
         act(a, 'plushPick');
         stage.before = () => {
-          if (a.mode === 'plushPick' && p.biteAt != null && t - p.biteAt >= 1.55) go(a, V(0, 0, 2), 'carry');
+          if (plushBiteAge(a) >= 1.55) go(a, V(0, 0, 0.74), 'carry');
         };
       } else {
         // Reserve both tracks on this stage. The tear must not borrow a
@@ -512,7 +715,7 @@ function stageClip(stage, kind, clip, a, b, place) {
         startPlushTug(a, b);
       }
       stage.posed = () => {
-        posePlush([]);
+        posePlush(p.shadow ? [p] : []);
         // After recording, the halves have separate parents even when
         // scrubbing back to a frame in which the cloth was still whole.
         if (p.spare && !p.side) {
@@ -649,6 +852,7 @@ function stageClip(stage, kind, clip, a, b, place) {
 
 function clipPhase(kind, c) {
   const age = t - c.since;
+  if (kind === 'treat') return treatPhase(c);
   if (kind === 'tunnel') return tubeCaption(c);
   if (review.clip?.snatch) {
     if (c.snatch) {
@@ -677,6 +881,14 @@ function clipPhase(kind, c) {
       : u < 1.22 ? '後ろ足で蹴り返す' : u < 1.71 ? '飛び離れる' : 'にらみ合う';
   }
   switch (kind) {
+    case 'leapOver':
+      if (c.mode === 'air') return '飛び越える';
+      if (c.flight) return jumpPhase(c);
+      return c.p.x < 0 ? '寝ている猫に寄る' : '先へ進む';
+    case 'nudgeAside':
+      if (c.mode === 'tease') return age < c.visitPlan.taps[1].at ? 'つついて起こす' : 'もう一度ちょっかい';
+      if (c.waitForPass) return '道を空ける';
+      return cats[1].mode === 'nap' ? '寝ている猫に寄る' : '先へ進む';
     case 'tower':
     case 'steps':
       if (c.flight?.bridge) return '段をまたぐ';
@@ -689,7 +901,17 @@ function clipPhase(kind, c) {
     case 'rain': return dropReach(c) > 0.5 ? '雨粒に触る' : '雨粒を目で追う';
     case 'bird': return t < 1.75 ? '小鳥に気づく' : t < 5.1 ? '小鳥を見つめる' : '飛び立つ鳥を追う';
     case 'thunder': return t < c.flinchAt ? '耳をすます' : c.mode === 'startle' ? 'びくっとする' : '身を低くする';
-    case 'sit': return age < 0.52 ? '腰を下ろす' : '座って見回す';
+    case 'idle': {
+      const gesture = c.idleMotion.gesture?.kind;
+      if (gesture === 'whiskers') return 'ひげが動く';
+      if (gesture === 'shift') return '体重を移す';
+      if (gesture === 'ripple') return '背中がぴくり';
+      return '息づかい';
+    }
+    case 'sit':
+      if (c.mode === 'sit' && c.seatStep && !c.seatStep.ready) return '立ち止まる';
+      if (c.mode === 'sit') return c.sit < 0.96 ? '腰を下ろす' : '座って見回す';
+      return c.seatStep || c.sit > 0.04 ? '立ち上がる' : '歩く';
     case 'loaf': return age < 0.86 ? '前足をたたむ' : '香箱座り';
     case 'sideSit': return age < 0.86 ? '腰をずらす' : '脚を横に寄せる';
     case 'listen': return age < 1.14 ? '横になる' : age > 6.36 ? '起き上がる' : '聞き耳を立てる';
@@ -728,11 +950,30 @@ function clipPhase(kind, c) {
     case 'mouse': return c.flight ? jumpPhase(c) : c.mode === 'stalk' ? '狙いを定める' : c.mode === 'bat' ? '前足で弾く' : '見送る';
     case 'punch': return age < 1.2 ? 'そっと触る' : age < 2.2 ? '一歩引く' : age < 3.73 ? '上から叩く' : '横から払う';
     case 'knock':
-    case 'bump': return age > swatTime ? '落下を見送る' : age < 1.17 ? 'そっと触る' : kind === 'knock' ? '前足で払う' : '肩で押す';
+    case 'bump':
+    case 'bonk': {
+      const b = actors[1];
+      if (review.clip.prop === 'ball') return ballSkyDrop ? '落下を見送る' : c.bonk ? 'びくっとする' : '見送る';
+      if (kind === 'bonk' && c.flight) return jumpPhase(c);
+      if (kind === 'bonk' && b.mode === 'pursue')
+        return abs(pursuitGlance(c)) > 0.3 ? '逃げる猫が振り返る' : '追いかける';
+      if (kind === 'bonk' && b.bonk) {
+        const elapsed = t - b.since;
+        if (elapsed < 0.28) return 'びくっとする';
+        if (b.bonk.kind === 'hurt' && elapsed < 1.24 * (0.3 + 0.7 * b.bonk.strength)) return '痛くて首を振る';
+        return b.bonk.kind === 'angry' ? '背中を丸める' : 'じっと見上げる';
+      }
+      if (kind === 'bonk' && c.mode !== 'knock') return '見送る';
+      return age > swatTime ? '落下を見送る' : age < 1.17 ? 'そっと触る' : kind === 'bump' ? '肩で押す' : '前足で払う';
+    }
     case 'flick': return c.feather.stroke ? '羽根に手を出す' : '羽根を目で追う';
     case 'wand': return cheekContact(age) > 0.4 ? '頬を寄せる' : '羽根を見つめる';
     case 'pet': return c.handPress > 0.3 ? '手にすり寄る' : '手を見上げる';
-    case 'carry': return c.mode === 'carry' ? 'くわえて歩く' : c.plush.biteAt == null ? '顔を近づける' : 'くわえ上げる';
+    case 'carry':
+      if (c.mode === 'plushPick') return plushBiteAge(c) < plushContact ? '顔を近づける' : 'くわえ上げる';
+      if (c.mode === 'carry') return 'くわえて歩く';
+      if (c.mode === 'plushDrop' && age < plushLetGo) return age < plushTouchdown ? '床に置く' : '口を離す';
+      return '顔を上げる';
     case 'hug': return age < 1.15 ? '横になる' : age < 1.62 ? '抱き寄せる' : '抱えて眠る';
     case 'tug':
       if (c.mode === 'plushRecoil') return age < 0.18 ? '縫い目が裂ける' : '切れ端をくわえて踏み直す';

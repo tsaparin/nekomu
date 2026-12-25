@@ -1,4 +1,111 @@
 // Run with the private simulation clock and the real head transforms.
+export function checkPlushPickup() {
+  const [a, b] = cats;
+  seed = 722;
+  for (const [c, kind, side, angle, steps] of [
+    [a, 'bear', 0, 0, 1], [b, 'bunny', 0, 2.96, 3], [b, 'fish', 0, -1.4, 1],
+    [b, 'bear', -1, 0.58, 3], [a, 'fish', 1, -2.76, 1],
+  ]) {
+    const check = (ok, msg) => { if (!ok) throw Error(kind + ' ' + msg + ' at ' + t.toFixed(3)); };
+    cats = [c];
+    c.size = c === a ? 1.075 : 0.84;
+    c.root.scale.setScalar(c.size);
+    c.p.set(0, 0, 0);
+    c.dir = c.heading = c.root.rotation.y = 0.72;
+    c.ground = null;
+    let model = plushModel(kind);
+    if (side) {
+      model = model.children[side < 0 ? 0 : 1];
+      exposeStuffing(model, side);
+    }
+    const p = c.plush = plushPiece(kind, model, side);
+    const floor = ahead(c.p, c.dir, plushReach * c.size + 0.01);
+    floor.y = p.height;
+    p.root.position.copy(floor);
+    p.floorQ = plushFloorQ(p, c.dir + angle);
+    p.root.quaternion.copy(p.floorQ);
+    act(c, 'plushPick');
+    const local = bone => c.m[39].clone().invert().multiply(c.m[bone]);
+    const gape = () => V().setFromMatrixColumn(local(51), 1).length();
+    // Sample the rendered upper lip against the cloth independently of
+    // the target used to place the head and toy.
+    const pads = [-0.012, -0.009, 0, 0.009, 0.012].map(x => {
+      const y = upperLipY(abs(x));
+      const lip = V(x, y, muzzleDepth(abs(x), y));
+      if (c.face === 'exotic') exoticProfile(lip, faceSurface);
+      return lip;
+    });
+    const volumes = kind === 'fish' ? plushFish : plushAnimals;
+    const step = () => {
+      for (let k = 0; k < steps; k++) {
+        t += 1 / 60;
+        stepGroup(1 / 60);
+      }
+      pose(c, steps / 60);
+      posePlush();
+    };
+    const checkContact = () => {
+      check(plushGrip(c).distanceTo(p.root.position) < 0.001, 'lost contact');
+      let gap = Infinity;
+      for (const pad of pads) {
+        const v = p.root.worldToLocal(c.root.localToWorld(pad.clone().applyMatrix4(c.m[39])));
+        for (const [j, part] of volumes.entries()) {
+          if (side && side !== (j ? 1 : -1)) continue;
+          const dx = v.x + side * 0.046 - part.x;
+          gap = min(gap, hypot(dx / part.rx, v.y / part.ry, v.z / part.rz));
+        }
+      }
+      check(gap > 0.7 && gap < 1.15, 'lip missed the fabric');
+      check(gape() > 0.2 && V(0, -0.044, 0.061).applyMatrix4(local(50)).y < -0.049, 'shut jaw');
+      check(V().setFromMatrixColumn(local(46), 2).length() < 0.01, 'licked the toy');
+    };
+    let opened = false, pinched = false;
+    for (let i = 0; i < 180; i += steps) {
+      const prev = p.root.position.clone();
+      step();
+      const bite = p.biteAt === null ? -1 : t - p.biteAt;
+      if (bite < 0.82) {
+        check(p.root.position.equals(floor) && p.root.quaternion.equals(p.floorQ), 'moved before the bite');
+        if (bite < 0.56 && gape() > 0.52) opened = true;
+        if (bite > 0.76 && gape() < 0.42) pinched = true;
+      } else {
+        check(opened && pinched, 'lifted without closing the jaw on the cloth');
+        check(p.root.position.distanceTo(prev) < 0.016 * steps, 'jumped into the mouth');
+      }
+      if (bite >= 0.63) checkContact();
+    }
+    check(c.mode === 'carry' && p.root.position.y > 0.13, 'did not lift');
+    const along = q => V(1, 0, 0).applyQuaternion(q);
+    check(along(p.floorQ).dot(along(p.root.quaternion)) > 0, 'swapped ends');
+    const held = along(p.root.quaternion);
+    p.sleepAfterCarry = false;
+    c.goal.copy(c.p);
+    let down, released = false;
+    for (let i = 0; i < 84; i += steps) {
+      const prev = p.root.position.clone();
+      step();
+      check(c.mode === 'plushDrop' && !p.falling, 'threw the toy in ' + c.mode);
+      check(p.root.position.distanceTo(prev) < 0.016 * steps, 'jumped to the floor');
+      if (!down) {
+        checkContact();
+        check(gape() < 0.42, 'opened jaw before touchdown');
+        if (p.root.position.y === p.height) down = p.root.position.clone();
+      }
+      if (down) {
+        check(p.root.position.equals(down) && p.root.quaternion.equals(p.floorQ), 'moved after touchdown');
+        if (gape() > 0.52) released = true;
+      }
+    }
+    check(released && !c.plush && !p.claimedBy && plushGrip(c).y > 0.12, 'did not let go and lift head');
+    check(held.dot(along(p.root.quaternion)) > 0, 'flipped on landing');
+    if (!side && kind !== 'fish') {
+      for (const { x, rz } of volumes)
+        check(abs(p.root.localToWorld(V(x, 0, -rz)).y) < 0.001, 'head or belly above floor');
+    }
+    check(gape() < 0.01, 'jaw stuck after release');
+  }
+}
+
 export function checkPlush() {
   const check = (ok, message) => {
     if (!ok) throw Error(message + ' at ' + t.toFixed(2));
@@ -59,7 +166,7 @@ export function checkPlush() {
   check(headPart.getObjectByName('stuffing').visible && bodyPart.getObjectByName('stuffing').visible, 'hidden filling');
   check(cottonPuffs.some((p) => p.visible), 'no puff at the seam');
   until(() => finder.mode !== 'plushRecoil');
-  const carrier = finder.plush ? finder : rival;
+  const carrier = finder.mode === 'carry' ? finder : rival;
   check(carrier.mode === 'carry', 'both discarded their pieces');
   const bite = carrier.plush.root.position.clone();
   until(() => carrier.plush && range(bite, carrier.plush.root.position) > 0.45);
@@ -84,6 +191,9 @@ export function checkPlush() {
   const bear = plushPool.find((p) => p.root.visible && p.kind === 'bear');
   check(bear && bear.falling && c.plush === whole, 'sky drop interrupted the carried toy');
   doAction('pet');
+  check(c.mode === 'plushDrop' && c.plush === whole && !whole.falling, 'command dropped toy in mid-air');
+  until(() => !c.plush);
+  check(c.mode === 'pet' && !whole.falling && whole.root.position.y === whole.height, 'missed command after set-down');
   until(() => plushPool.every((p) => !p.falling));
   check(!c.plush && plushPool.every((p) => Number.isFinite(p.vanishAt)), 'interruption left a permanent toy');
   for (const p of [...plushPool].sort((a, b) => a.vanishAt - b.vanishAt)) {
@@ -137,6 +247,17 @@ export function checkTugOutcomes() {
     check(winner.mode === 'carry' && winner.plush === p && p.claimedBy === winner && !loser.plush, 'wrong winner');
     check(!a.partner && !b.partner && !p.side && p.outfit === 2 && p.model.children.length === 2, 'lost whole toy');
     check(maxJump < 0.018 && !cottonPuffs.some(o => o.visible), 'toy jumped or stuffing escaped');
+    selected = winner;
+    keys.add('ArrowRight');
+    for (let i = 0; i < 90 && winner.mode !== 'manual'; i++) {
+      update(1 / 60);
+      pose(winner, 1 / 60);
+      posePlush();
+      check(!p.falling, 'movement key dropped the toy');
+    }
+    keys.delete('ArrowRight');
+    check(winner.mode === 'manual' && !winner.plush && p.root.position.y === p.height, 'walked away before set-down');
+    update(1 / 60);
   }
 }
 
@@ -257,6 +378,21 @@ export function checkSnugHug() {
       };
       const initial = poseAt(1.1);
       const center = poseAt(2.5);
+      function checkCheek() {
+        const { position, skinIndex, color } = c.model.geometry.attributes;
+        p.root.updateMatrixWorld();
+        const toToy = p.root.matrixWorld.clone().invert().multiply(c.root.matrixWorld);
+        const { x, rx, ry, rz } = (kind === 'fish' ? plushFish : plushAnimals)[0];
+        let closest = Infinity;
+        const v = V();
+        for (let i = 0; i < position.count; i++) {
+          if (skinIndex.getX(i) !== 39 || color.getX(i) < 0) continue;
+          v.fromBufferAttribute(position, i).applyMatrix4(c.m[39]).applyMatrix4(toToy);
+          closest = min(closest, Math.hypot((v.x - x) / rx, v.y / ry, v.z / rz));
+        }
+        check(closest > 0.68 && closest < 1.22, kind + ' cheek contact ' + closest);
+      }
+      checkCheek();
       check(abs(initial.x) - abs(center.x) > 0.022, 'no pull toward chest');
       const lip = c.root.localToWorld(V(0, -0.032, 0.069).applyMatrix4(c.m[39]));
       const seam = p.root.localToWorld(V(kind === 'fish' ? -0.084 : -0.086, 0, -0.015));
@@ -272,6 +408,7 @@ export function checkSnugHug() {
         check(pad.y > 0.018 && pad.y < 0.022, 'hind paw lifted during hug');
       }
       poseAt(7.1);
+      checkCheek();
       check(!c.hugFrame.bite && c.plush === p && p.root.scale.z === 1, 'mouth did not relax');
       check(paw(side).distanceTo(c.hugFrame.center) < 0.063, 'let go with the paw');
       doAction('pet');

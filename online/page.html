@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#fcfaf5" />
+    <title><!--TITLE--></title>
+    <link rel="stylesheet" href="../notes/notes.css" />
+    <style>
+      [lang='ja'] {
+        --font-sans: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans CJK JP', sans-serif;
+        font-family: var(--font-sans);
+      }
+      [lang='en'] {
+        --font-sans: system-ui, sans-serif;
+        font-family: var(--font-sans);
+      }
+      /* One language at a time, Japanese unless the address points into the English part. */
+      body:not(:has(#en:target, #en :target)) :is(#en, .en),
+      body:has(#en:target, #en :target) :is(#ja, .ja) {
+        display: none;
+      }
+      #ja,
+      #en {
+        scroll-margin-top: 40px;
+      }
+      .intro > div {
+        max-width: 790px;
+      }
+      .sketch {
+        flex: none;
+      }
+      h1 {
+        word-break: auto-phrase;
+      }
+      .intro p a {
+        color: var(--green);
+        text-decoration: underline;
+        text-underline-offset: 4px;
+        text-decoration-color: #98baae;
+      }
+      .intro .download {
+        display: inline-block;
+        margin: 8px 0 2px;
+        padding: 11px 26px;
+        border-radius: 28px;
+        color: white;
+        background: var(--green);
+        font-weight: 700;
+        text-decoration: none;
+      }
+      .intro .download:hover {
+        background: var(--ink);
+      }
+      article h2 {
+        padding-top: 30px;
+        margin: 48px 0 16px;
+        border-top: 1px solid var(--rule);
+      }
+      article h2:first-child {
+        padding-top: 0;
+        margin-top: 0;
+        border-top: 0;
+      }
+      article h2 + p {
+        margin: 1em 0;
+        font-size: inherit;
+        color: inherit;
+      }
+      article h3 {
+        padding-top: 0;
+        margin: 34px 0 10px;
+        border-top: 0;
+        font-size: clamp(17px, 1.5vw, 19px);
+      }
+      code {
+        font: 0.95em Consolas, monospace;
+      }
+      article li + li {
+        margin-top: 0.35em;
+      }
+      @media (max-width: 610px) {
+        article h2 {
+          padding-top: 22px;
+          margin-top: 36px;
+        }
+      }
+    </style>
+    <script>
+      const english = () => /^#en(-|$)/.test(location.hash);
+      if (!location.hash && !/^ja\b/i.test(navigator.language)) location.replace('#en');
+      const label = () => {
+        document.documentElement.lang = english() ? 'en' : 'ja';
+        document.title = document.querySelector(english() ? '#en h1' : '#ja h1').textContent.replace(/^nekomu /, '') + ' | nekomu';
+      };
+      addEventListener('hashchange', label);
+      addEventListener('DOMContentLoaded', () => {
+        label();
+        if (matchMedia('(max-width: 830px)').matches)
+          for (const toc of document.querySelectorAll('.toc details')) toc.open = false;
+      });
+    </script>
+  </head>
+  <body>
+    <header>
+      <nav class="width" aria-label="nekomu">
+        <a class="brand" href="../" aria-label="nekomu"><!--BRAND-->nekomu</a>
+        <a class="ja" href="../notes/">研究ノート</a>
+        <a class="en" lang="en" href="../notes/">Notes</a>
+        <a class="ja" lang="en" href="#en">English</a>
+        <a class="en" lang="ja" href="#ja">日本語</a>
+        <a class="room ja" href="../">お部屋を開く <b aria-hidden="true">→</b></a>
+        <a class="room en" lang="en" href="../">Open room <b aria-hidden="true">→</b></a>
+      </nav>
+    </header>
+    <main class="width">
+      <!--TEXT-->
+    </main>
+    <footer>
+      <div class="width">
+        <a class="ja" href="../">← お部屋</a>
+        <a class="en" lang="en" href="../">← Room</a>
+        <a class="ja" href="../stats/">統計</a>
+        <a class="en" lang="en" href="../stats/">Stats</a>
+        <a class="ja" href="#ja">ページの先頭 ↑</a>
+        <a class="en" lang="en" href="#en">Top ↑</a>
+      </div>
+    </footer>
+  </body>
+</html>

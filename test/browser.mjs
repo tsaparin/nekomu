@@ -1,3 +1,4 @@
+import { fixedFamily } from './family.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { checkLanguage } from './i18n.mjs';
@@ -5,7 +6,25 @@ import { checkRestRig } from './rest-rig.mjs';
 import { checkJournal } from './journal.mjs';
 import { checkFurnitureTaps } from './taps.mjs';
 import { checkLayout } from './layout.mjs';
-import { checkHousehold, checkRosterUI } from './household.mjs';
+import { checkHousehold, checkRosterUI, checkPicker } from './household.mjs';
+
+async function checkReplaySpacing(page, tab) {
+  const gap = await page.locator('#' + tab).evaluate((menu) => {
+    const panel = menu.getBoundingClientRect();
+    const items = [...menu.children].filter((el) => el.getClientRects().length);
+    const bounds = items.map((el) => el.getBoundingClientRect());
+    if (menu.scrollWidth > menu.clientWidth + 1 || items.some((el) => el.scrollWidth > el.clientWidth + 1)) return -1;
+    let min = Infinity;
+    for (const [i, a] of bounds.entries()) {
+      min = Math.min(min, a.left - panel.left, panel.right - a.right, a.top - panel.top, panel.bottom - a.bottom);
+      for (const b of bounds.slice(0, i)) {
+        min = Math.min(min, Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom));
+      }
+    }
+    return min;
+  });
+  assert.ok(gap >= 6, tab + ' at ' + page.viewportSize().width + 'px has overflow or insufficient spacing: ' + gap);
+}
 
 const browser = await chromium.launch({
   channel: process.env.BROWSER_CHANNEL || 'chrome',
@@ -17,6 +36,7 @@ try {
   await checkLanguage(browser);
   await checkHousehold(browser);
   await checkRosterUI(browser);
+  await checkPicker(browser);
   await checkJournal(browser);
   await checkFurnitureTaps(browser);
   await checkLayout(browser);
@@ -25,7 +45,7 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(15000);
-  await page.goto(new URL('../dist/nekomu.html', import.meta.url).href);
+  await page.addInitScript(fixedFamily);  await page.goto(new URL('../dist/nekomu.html', import.meta.url).href);
   await page.locator('#loading').waitFor({ state: 'detached' });
   const visibleActions = () => page.locator('nav button:visible').evaluateAll((buttons) => buttons.map((b) => b.id));
   const essentials = ['call', 'pet', 'ball', 'feed', 'sleep', 'more'];
@@ -90,7 +110,7 @@ try {
   assert.ok(await page.isVisible('#basicGuide'));
   assert.ok(await page.isVisible('#guide #demo'));
   assert.ok(await page.isVisible('#guide .notesLink'));
-  assert.match(await page.getAttribute('#guide .notesLink', 'href'), /github\.io\/nekomu\/notes\/$/);
+  assert.equal(await page.getAttribute('#guide .notesLink', 'href'), 'https://nekomu.pet/notes/');
   assert.match(await page.innerText('#buildInfo'), /nekomu v\d+\.\d+\.\d+/);
   assert.equal(await page.getAttribute('#guide a:text-is("GitHub")', 'href'), 'https://github.com/espresso3389/nekomu');
   await page.keyboard.press('ArrowRight');
@@ -182,8 +202,11 @@ try {
   await page.locator('#contacts').waitFor({ state: 'hidden' });
   await page.check('#showSteps');
   await page.click('[data-pass="corner"]');
-  await seek(77, 60);
+  // On this cat's turn the right forepaw lands first.
+  await seek(73, 60);
   assert.deepEqual(await inAir(), ['右前', '右後']);
+  await seek(77, 60);
+  assert.deepEqual(await inAir(), ['右後']);
   await page.click('[data-pass="scratch"]');
   await seek(105, 60);
   assert.equal(await page.isVisible('#stepsOption'), false);
@@ -256,6 +279,9 @@ try {
   await page.click('#demo');
   await seek(72);
   for (const [tab, kind, frame, phase, hz = 60] of [
+    ['passModes', 'leapOver', 198, '飛び越える', 120],
+    ['passModes', 'nudgeAside', 320, '道を空ける'],
+    ['restModes', 'sit', 240, '立ち上がる'],
     ['restModes', 'stretch', 225, 'あくびをする'],
     ['dailyModes', 'drink', 115, '舌ですくう'],
     ['dailyModes', 'box', 294, '向きを変える'],
@@ -263,6 +289,7 @@ try {
     ['playModes', 'punch', 91, '一歩引く'],
     ['playModes', 'shoji', 170, '障子が破れる', 120],
     ['reactionModes', 'rain', 230, '雨粒に触る'],
+    ['reactionModes', 'bonk', 131, 'びくっとする'],
     ['pairModes', 'snuggle', 212, '寄り添って眠る'],
     ['pairModes', 'spat', 175, 'もう一度ちょっかい'],
     ['pairModes', 'burst', 60, '試しに一発'],
@@ -282,11 +309,35 @@ try {
     assert.equal(await group.getAttribute('aria-pressed'), 'true');
     assert.equal(await button.getAttribute('aria-pressed'), 'true');
     assert.equal(await page.innerText('#demoPhase'), phase);
-    assert.ok(await page.locator('#' + tab).evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    await checkReplaySpacing(page, tab);
+    if (kind === 'punch' || kind === 'bonk') {
+      const mobile = page.viewportSize();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await checkReplaySpacing(page, tab);
+      await page.setViewportSize(mobile);
+    }
+    if (tab === 'passModes') {
+      assert.ok(await page.isVisible('#reviewPartner'));
+      await page.selectOption('#reviewPartner', kind === 'leapOver' ? '97' : '1');
+      assert.equal(await page.inputValue('#scrub'), String(frame));
+      assert.equal(await page.innerText('#demoPhase'), phase);
+    }
     if (kind === 'shoji') {
       await page.selectOption('#reviewShoji', 'face');
       await seek(188, hz);
       assert.equal(await page.innerText('#demoPhase'), '向こうをのぞく');
+    }
+    if (kind === 'bonk') {
+      for (const [id, at, reaction] of [
+        ['ball', 71, 'びくっとする'], ['vase', 193, 'じっと見上げる'], ['pot', 193, '痛くて首を振る'],
+        ['frame', 161, '背中を丸める'], ['chase', 284, '追いかける'],
+      ]) {
+        await page.selectOption('#reviewBonk', id);
+        await seek(at, hz);
+        await checkReplaySpacing(page, tab);
+        assert.equal(await page.isVisible('#reviewPartner'), id !== 'ball');
+        assert.equal(await page.innerText('#demoPhase'), reaction);
+      }
     }
   }
   await page.selectOption('#reviewPartner', '97');
@@ -294,9 +345,23 @@ try {
   assert.equal(await page.innerText('#demoPhase'), '後ろ足で蹴り返す');
   await page.keyboard.press('ArrowLeft');
   await page.waitForFunction(() => document.querySelector('#scrub').value === '215');
+  await page.click('[data-pass="treat"]');
   assert.ok(await page.isHidden('#reviewTarget'));
   assert.ok(await page.isHidden('#reviewFight'));
+  assert.equal(await page.inputValue('#reviewMeal'), 'share');
+  for (const [action, phase] of [
+    ['share', '仲良く食べる'], ['trio', '3匹で食べる'],
+    ['milk', '2匹でミルク'], ['milkTrio', '3匹でミルク'],
+    ['hiss', '威嚇中…'], ['swat', '猫パンチ'], ['push', '肩で押しのける'],
+  ]) {
+    await page.selectOption('#reviewMeal', action);
+    await seek(192);
+    assert.equal(await page.innerText('#demoPhase'), phase);
+    assert.equal(await page.inputValue('#reviewPartner'), '97');
+    assert.ok(await page.locator('#pairModes').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+  }
   await page.click('[data-pass="spar"]');
+  assert.ok(await page.isHidden('#reviewMeal'));
   await page.selectOption('#reviewFight', 'fall');
   await seek(670);
   assert.equal(await page.innerText('#demoPhase'), '二匹で転落');
@@ -386,7 +451,7 @@ try {
   await waitForState('くまをくわえてお散歩');
   await page.click('#sleep');
   await waitForState('くまを抱いてすやすや');
-  assert.match(await page.getAttribute('#bear', 'aria-label'), /お気に入り/);
+  assert.equal(await page.locator('#findFavorite').evaluate(b=>b.hidden), false);
   await extra('wand');
   await waitForState('頬をすりすり');
   await extra('flick');
@@ -417,7 +482,7 @@ try {
   await page.locator('#plus').evaluate((button) => {
     for (let i = 0; i < 100; i++) button.click();
   });
-  assert.equal(await page.innerText('#number'), '100匹');
+  assert.equal(await page.innerText('#number'), '40匹');
   assert.ok(await page.isDisabled('#plus'));
 
   const notebook = new URL('../dist/site/notes/index.html', import.meta.url);
@@ -440,6 +505,14 @@ try {
   await page.click('.choice[href="#film-turn"]');
   await page.click('#film-turn .details a[href="#T01"]');
   assert.ok(await page.locator('#T01').evaluate(el => el.getBoundingClientRect().top < 140));
+  const viewport = page.viewportSize();
+  for (const [width, height] of [[360, 640], [390, 844], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await page.locator('header nav').evaluate(nav =>
+      nav.scrollWidth <= nav.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth),
+      'Research notes navigation at ' + width);
+  }
+  await page.setViewportSize(viewport);
   await page.goto(new URL('../dist/nekomu.html?replay=turn', import.meta.url).href);
   await page.waitForSelector('body.review #leaveReview');
   assert.deepEqual(errors, []);

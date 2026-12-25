@@ -4,7 +4,7 @@ function createPortrait() {
   const output = $('coatPreview');
   const ctx = output.getContext('2d');
   const w = output.width, h = output.height;
-  const target = new T.WebGLRenderTarget(w, h, { colorSpace: T.SRGBColorSpace });
+  const target = new T.WebGLRenderTarget(w, h, { colorSpace: T.SRGBColorSpace, samples: 4 });
   const pixels = new Uint8Array(w * h * 4);
   const frame = ctx.createImageData(w, h);
   const stage = new T.Scene();
@@ -13,7 +13,7 @@ function createPortrait() {
   light.position.set(1.5, 2, 1);
   stage.add(new T.HemisphereLight(0xfffaff, 0xffdac4, 1.85), light);
   const cam = new T.OrthographicCamera(-.405, .405, .27, -.27, .01, 6);
-  const c = makeRig();
+  const c = Object.assign(makeRig(), { id: 0, size: 1, offset: 0, pawBias: 0, habit: {} });
   stage.add(c.root);
   c.hair.visible = true;
   const shadow = new T.MeshBasicMaterial({ map: aoMap, transparent: true, opacity: .48 });
@@ -24,21 +24,23 @@ function createPortrait() {
     if (i) tail.add(V(0, 0, -.35 / 16).applyQuaternion(q));
     pivot(c.m[22 + i], V(0, 0, -.35 * i / 16), tail, q);
   }
-  return (pet, side) => {
-    setBody(c, pet.sex);
+  return (pet, side, close = false) => {
+    setShape(c, pet);
     c.model.geometry = c.body.high;
     setCoat(c, pet.coat, pet.marking);
     setCollar(c, pet.collar, pet.bell);
-    const headQ = rot(.05, .82 * side, -.045 * side);
+    const headQ = close ? rot(-.12, .58 * side, .05 * side) : rot(.05, .82 * side, -.045 * side);
     const hp = V(.012 * side, .301, .209);
-    c.m[39].compose(hp, headQ, skullScale);
-    poseJaw(c.m, 0);
-    pivot(c.m[47], V(0, .289, .204), hp, headQ, skullScale);
-    for (const i of [40, 41]) c.m[i].copy(c.m[39]);
-    c.m[46].makeScale(.0001, .0001, .0001).premultiply(c.m[39]);
-    poseEyes(c.m, 1.16, 0, .08 * side, 0, 0);
-    cam.position.set(1.85 * side, .69, 1.04);
-    cam.lookAt(0, .223, -.07);
+    core.still(c, { head: [hp, headQ], pupil: close ? .95 : 1.16, yaw: .08 * side });
+    cam.zoom = close ? 2.82 : 1;
+    cam.updateProjectionMatrix();
+    if (close) {
+      cam.position.set(.9 * side, .33, 2);
+      cam.lookAt(hp.x, hp.y + .01, hp.z);
+    } else {
+      cam.position.set(1.85 * side, .69, 1.04);
+      cam.lookAt(0, .223, -.07);
+    }
     light.position.x = 1.5 * side;
     const previous = renderer.getRenderTarget();
     try {

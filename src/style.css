@@ -1,17 +1,28 @@
-@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400..700&display=swap');
-
 :root {
-  --font-sans: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
   --font-mono: 'Cascadia Mono', Consolas, ui-monospace, monospace;
 }
-:root:is(:lang(en), :lang(fr), :lang(es)) {
+/* The language picker shows each language in its own script. */
+:root, option[lang] {
   --font-sans: system-ui, sans-serif;
 }
-:root:lang(zh-CN) {
+:is(:root, option[lang]):lang(ja) {
+  --font-sans: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic UI', 'Noto Sans CJK JP', sans-serif;
+}
+:is(:root, option[lang]):lang(ko) {
+  --font-sans: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif;
+}
+:root:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+:is(:root, option[lang]):lang(zh-CN) {
   --font-sans: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
 }
-:root:lang(zh-Hant) {
+:is(:root, option[lang]):lang(zh-Hant) {
   --font-sans: 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', sans-serif;
+}
+option[lang] {
+  font-family: var(--font-sans);
 }
 * {
   box-sizing: border-box;
@@ -189,6 +200,7 @@ nav button.on svg {
   color: white;
 }
 #settingsDialog,
+#removePet,
 #household,
 #guide {
   --inset: clamp(16px, 4vw, 32px);
@@ -212,12 +224,14 @@ nav button.on svg {
   grid-template-rows: auto auto minmax(0, 1fr) auto;
 }
 #settingsDialog::backdrop,
+#removePet::backdrop,
 #household::backdrop,
 #guide::backdrop {
   background: #291c1370;
   backdrop-filter: blur(6px);
 }
 #settingsDialog :focus-visible,
+#removePet :focus-visible,
 #household :focus-visible,
 #guide :focus-visible {
   outline: 2px solid #a54a23;
@@ -884,20 +898,26 @@ aside {
 .options button:hover { background: #ebc199 }
 .options button[aria-pressed='true'] { background: #914623; color: white }
 .toys { width: min(314px, 95vw) }
+.toys .toyHead { align-items: center; margin-bottom: 9px; gap: 8px }
+.toyHead strong { margin: 0 auto 0 4px }
+.toyHead output { font-size: 12px; color: #725a47; font-variant-numeric: tabular-nums }
+.toyHead select {
+  font: 600 13px var(--font-sans);
+  color: #63351b;
+  background: #f5e6d1;
+  padding: 6px 8px;
+  min-height: 34px;
+  border: 0;
+  border-radius: 12px;
+}
+#toyActions:has(button:not([hidden])) { margin-top: 6px }
+#toyActions button { white-space: normal; line-height: 1.3; max-width: 100% }
+#toyActions #findFavorite { color: #913e34 }
 .toys .tunnelChoices { display: grid; grid-template-columns: repeat(2, 1fr) }
 .tunnelChoices button { padding-inline: 5px }
 .tunnelChoices [data-tunnel=pop] { grid-column: 1 / -1 }
 .toys small + strong { margin-top: 16px }
 #extras .toys [data-plush] svg { width: 31px; height: 31px; stroke: #653d2a }
-.toys .favorite { position: relative }
-.toys .favorite::after {
-  content: '♥';
-  position: absolute;
-  top: 5px;
-  right: 8px;
-  font-size: 15px;
-  color: #c34c52;
-}
 #activity { display: grid; grid-template-columns: repeat(3, 1fr) }
 #activity button { padding-inline: 8px }
 .sky { width: min(352px, 95vw) }
@@ -1049,11 +1069,6 @@ aside {
 }
 #reviewTop select:hover { background: #ebc199 }
 #reviewTop select:focus-visible { outline: 2px solid #ad5123 }
-#reviewPartner, #reviewTarget, #reviewFight { margin-right: 6px }
-#reviewTop #reviewFight {
-  width: 9.8em;
-  padding: 0 0 0 0.48em;
-}
 #reviewTop button,
 #reviewBar button {
   font-size: 13px;
@@ -1315,7 +1330,7 @@ aside {
     top: 61px;
   }
 }
-@media (min-width: 610px) and (max-width: 790px) and (max-height: 530px) {
+@media (min-width: 667px) and (max-width: 790px) and (max-height: 530px) {
   .review #reviewTop {
     width: min(720px, 96vw);
     flex-wrap: nowrap;
@@ -1325,7 +1340,8 @@ aside {
     width: auto;
     order: initial;
   }
-  #reviewTop .modes button { padding: 0 5px }
+  #reviewTop .modes button { padding-inline: 4px }
+  #reviewTop > button { padding-inline: 5px }
 }
 @media (max-height: 530px) {
   #reviewBar {
@@ -1341,85 +1357,115 @@ aside {
   }
 }
 
+/* Leave space around each target, including adjacent cat and scene pickers.
+   Size columns from their labels so translated captions keep their padding. */
 #reviewTop > [id$="Modes"]:not([hidden]) {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
+  gap: 8px;
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  top: calc(100% + 7px);
-  background: #fffbf1f5;
-  box-shadow: 0 4px 18px #45271316;
-  border-radius: 25px;
-  padding: 4px 8px;
+  top: calc(100% + 10px);
+  width: max-content;
   max-width: 96vw;
+  padding: 10px;
+  border-radius: 24px;
+  background: #fffbf1fa;
+  box-shadow: 0 4px 18px #4527131c;
 }
+#reviewTop [data-pass] {
+  flex: 1 0 auto;
+  padding-inline: 14px;
+  color: #63351b;
+  background: #f5e6d1;
+}
+#reviewTop [data-pass]:hover { transform: none }
+#reviewTop [data-pass][aria-pressed="false"]:hover { background: #ebc199 }
+#reviewTop [data-pass]:focus-visible {
+  outline: 2px solid #ad5123;
+  outline-offset: 2px;
+}
+#reviewTop > [id$="Modes"] select {
+  width: 12em;
+  padding-inline: 12px 0;
+  /* Inset the native arrow from the rounded end of the field. */
+  border: 0;
+  border-inline-end: 9px solid transparent;
+  box-shadow: 0 0 0 1px #caa881;
+  background-color: #fffaf0;
+}
+#reviewTop > [id$="Modes"] select:hover { background-color: #faefdf }
+
 @media (min-width: 611px) {
-  #reviewTop > #playModes:not([hidden]) {
+  #reviewTop > :is(#playModes, #pairModes, #reactionModes):not([hidden]) {
     display: grid;
-    grid-template-columns: repeat(5, auto);
-    border-radius: 20px;
   }
-  #playModes :is(#reviewShoji, #reviewTunnel) {
-    grid-area: 2 / 6;
-    margin: 0;
+  #reviewTop #playModes {
+    grid-template-columns: repeat(5, minmax(max-content, 1fr));
   }
-  #playModes #reviewPartner { grid-area: 1 / 6; margin: 0 }
+  #playModes :is(#reviewShoji, #reviewTunnel) { grid-area: 2 / 6 }
+  #playModes #reviewPartner { grid-area: 1 / 6 }
   #playModes:not(:has(#reviewPartner)) :is(#reviewShoji, #reviewTunnel) {
     grid-row: 1 / span 2;
   }
-  #reviewTop #playModes button { padding: 0 6px }
-}
-@media (min-width: 611px) {
-  #reviewTop > #pairModes:not([hidden]) {
-    display: grid;
-    grid-template-columns: auto repeat(6, auto);
-    border-radius: 20px;
+  #reviewTop #reactionModes {
+    grid-template-columns: repeat(3, minmax(max-content, 1fr));
   }
-  #pairModes:has(#reviewTarget[hidden]):has(#reviewFight[hidden]) #reviewPartner {
+  #reviewTop #reactionModes:has(#reviewBonk:not([hidden])) {
+    grid-template-columns: auto repeat(3, minmax(max-content, 1fr));
+  }
+  #reactionModes:not(:has(#reviewPartner)) #reviewBonk { grid-row: 1 / span 2 }
+  #reviewTop #pairModes { grid-template-columns: auto repeat(7, auto) }
+  #pairModes [data-pass="treat"] { grid-area: 1 / 8 / 3 }
+  :is(#pairModes, #reactionModes) #reviewPartner { grid-area: 1 / 1 }
+  :is(#reviewMeal, #reviewTarget, #reviewFight, #reviewBonk) { grid-area: 2 / 1 }
+  #pairModes:not(:has(select:not(#reviewPartner, [hidden]))) #reviewPartner {
     grid-row: span 2;
   }
-  #reviewTop #pairModes :is(#reviewTarget, #reviewFight) {
-    grid-column: 1;
-    grid-row: 2;
-  }
 }
-@media (min-width: 611px) and (max-width: 790px) {
-  #reviewTop #pairModes button { padding: 0 4px }
+@media (min-width: 961px) and (max-width: 1060px) {
+  #reviewTop #pairModes button { padding-inline: 8px }
+}
+@media (min-width: 611px) and (max-width: 960px) {
+  #reviewTop > #passModes:not([hidden]) {
+    display: grid;
+    grid-template-columns: auto repeat(3, minmax(max-content, 1fr));
+  }
+  #reviewTop #pairModes { grid-template-columns: auto repeat(4, auto) }
+  #pairModes [data-pass="treat"] { grid-area: 3 / 1 }
+}
+@media (max-width: 960px), (max-height: 530px) {
+  #reviewTop > [id$="Modes"]:not([hidden]) {
+    gap: 6px;
+    padding: 8px;
+    border-radius: 20px;
+    top: calc(100% + 7px);
+  }
+  #reviewTop [data-pass] { padding-inline: 10px }
 }
 @media (min-width: 611px) and (max-width: 680px) {
-  #reviewTop #pairModes button {
-    font-size: 11px;
-    padding: 0 2px;
-  }
+  #reviewTop [data-pass] { padding-inline: 8px }
 }
 @media (max-width: 610px) {
-  #reviewTop #playModes select {
-    grid-row: 1;
-    grid-column: span 2;
-    margin-right: 0;
-    width: 100%;
-    min-width: 0;
+  #reviewTop > [id$="Modes"]:not([hidden]) { width: 100% }
+  #reviewTop [data-pass] { min-height: 32px }
+  #reviewTop > [id$="Modes"] select {
+    flex: 1 0 calc(50% - 3px);
+    min-height: 32px;
+    width: auto;
+    order: -1;
   }
-  #reviewTop #pairModes select {
-    grid-column: span 2;
-    min-width: 0;
-    width: 100%;
-    margin-right: 0;
-    margin-bottom: 3px;
+  #reviewTop #playModes:not(:has(#reviewPartner)) select,
+  #reviewTop #reactionModes:not(:has(#reviewPartner)) select,
+  #reviewTop #pairModes:not(:has(select:not(#reviewPartner, [hidden]))) #reviewPartner {
+    flex-basis: 100%;
   }
-  #reviewTop > [id$="Modes"]:has(:nth-child(6)):not([hidden]) {
-    display: grid;
-    grid-template-columns: repeat(4, auto);
-    border-radius: 20px;
-    width: 100%;
-    justify-content: stretch;
-  }
-  #reviewTop > [id$="Modes"]:has(:nth-child(6)) button {
-    font-size: clamp(10px, 3vw, 12px);
-    padding: 0 3px;
-  }
+  #reviewTop > [id$="Modes"]:not(#dailyModes) button,
+  #reviewTop #passModes #reviewPartner { flex-basis: 28% }
+  #reviewTop #playModes button:nth-of-type(-n+4) { flex-basis: 21% }
 }
 #legend {
   display: flex;
@@ -1446,37 +1492,15 @@ aside {
     min-width: 0;
     font-size: clamp(11px, 3.1vw, 14px);
   }
-  #reviewTop #soloModes button {
-    padding: 0 2px;
-    font-size: clamp(9px, 2.7vw, 12px);
-  }
   .reviewLine .hint {
     display: none;
   }
-  #reviewTop > [id$="Modes"]:not([hidden]) {
-    padding: 3px 4px;
-    width: 100%;
-  }
-  #reviewTop > [id$="Modes"] button {
-    padding: 0 4px;
-    font-size: 11px;
-  }
-  #reviewTop #passModes button { padding: 0 3px }
   #legend {
     font-size: 12px;
   }
 }
-@media (max-width: 350px) {
-  #reviewTop #pairModes button { padding: 0 1px }
-}
-@media (max-width: 330px) {
-  #reviewTop > [id$="Modes"] button {
-    font-size: 10px;
-    padding: 0 2px;
-  }
-}
-/* The whole nameplate opens the saved household. */
-#editCats {
+/* The live cat list grows from the nameplate. */
+#pickCat {
   display: flex;
   align-items: center;
   width: auto;
@@ -1486,6 +1510,77 @@ aside {
   font: inherit;
   color: inherit;
 }
+header:has(#pickCat[aria-expanded=true]) {
+  width: min(266px, 45vw); z-index: 7; border-radius: 22px; padding: 8px;
+  background: #fffaf0f5;
+}
+header:has(#pickCat[aria-expanded=true]) > button { display: none }
+#catPicker { width: 100%; color: #493526 }
+#catPicker button {
+  display: flex; width: 100%; height: auto; min-height: 40px; border-radius: 12px;
+  font-size: 14px; font-weight: 700; gap: 9px; padding: 6px 9px;
+  line-height: 1.35; color: #593722; touch-action: pan-y;
+}
+#catPicker button:hover:enabled { background: #efdeca; transform: none }
+#catPicker #foldCats { justify-content: start; padding: 3px 9px 6px; gap: 7px; font-size: 15px }
+#foldCats svg { display: block; margin-left: auto; width: 20px; height: 20px }
+#listCount { font-size: 12px; color: #936238; font-weight: 500; white-space: nowrap }
+#roomCats {
+  overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  --row-step: 50px;
+  --list-height: min(54dvh, 470px, calc(100dvh - 218px));
+  max-height: var(--list-height);
+  scroll-snap-type: y proximity; scroll-padding-block: 7px;
+  padding-block: 5px; border-top: 1px solid #e5d5c2;
+}
+/* Leave complete rows between the title and the footer when scrolling stops. */
+@supports (height: round(down, 10px, 1px)) {
+  #roomCats { max-height: calc(13px + round(down, var(--list-height) - 13px, var(--row-step))) }
+}
+#roomCats > div { display: flex; align-items:center; border-radius: 13px; margin-block: 2px; scroll-snap-align: start }
+#roomCats > div:has([aria-pressed=true]) { background: #914623; color: white }
+#roomCats button[data-room-cat] { min-width: 0; flex: 1; justify-content: start; text-align: left }
+#roomCats button[data-profile] { flex: none; width: 36px; padding: 0; font-size: 21px; margin-right: 3px; color: #995634 }
+#roomCats > div:has([aria-pressed=true]) button { color: white; outline-color: white }
+#roomCats > div:has([aria-pressed=true]) button:hover { background: #813b1c }
+#roomCats [data-room-cat] svg { display: block; width: 36px; height: 36px; flex: none; color: #79401e }
+#roomCats .catSummary {
+  display: grid; grid-template-columns: minmax(0,1fr) auto;
+  width: 100%; min-width: 0; column-gap: 5px; align-items: center; white-space: nowrap;
+}
+#roomCats .catSummary > span:first-child, #roomCats small { overflow: hidden; text-overflow: ellipsis }
+#roomCats [data-cat-kind] {
+  font-size: 11px; font-weight: 600; line-height: 17px; letter-spacing: 0;
+  padding-inline: 6px; border-radius: 9px;
+}
+#roomCats [data-cat-kind="family"] { color: #205b43; background: #dcf0e2 }
+#roomCats [data-cat-kind="stray"] { color: #7b4b20; background: #f5e5cc }
+#roomCats [data-cat-kind="guest"] { color: #28537b; background: #deecff }
+#roomCats small { grid-column: 1 / -1; font-size: 11px; font-weight: 500; margin-top: 2px }
+#catPicker [data-profile] svg { width: 20px; height: 20px; transform: rotate(90deg); color: inherit; stroke-width: 2 }
+@media (max-width: 620px), (max-height: 500px) {
+  header:has(#pickCat[aria-expanded=true]) { width: min(244px, 68vw); padding: 5px }
+  #catPicker button { gap: 6px; padding-inline: 5px; font-size: 13px }
+  #roomCats [data-room-cat] svg { width: 30px; height: 30px }
+  #roomCats .catSummary { line-height: 17px }
+  #roomCats [data-cat-kind] { font-size: 10px; padding-inline: 5px }
+  #roomCats small { font-size: 10px; line-height: 14px }
+  #roomCats { --row-step: 47px; --list-height: min(49dvh, calc(100dvh - 202px)) }
+}
+@media (max-width: 960px) {
+  body:has(#pickCat[aria-expanded=true]) .bar { visibility: hidden }
+}
+@media (max-width: 620px) {
+  body:has(#pickCat[aria-expanded=true]) aside { visibility: hidden }
+}
+@media (max-height: 639px) {
+  body:has(#pickCat[aria-expanded=true]) #extras { visibility: hidden }
+}
+@media (prefers-reduced-motion: no-preference) {
+  header:has(#pickCat[aria-expanded=true]) { transform-origin: top left; animation: unfoldCats .18s ease-out }
+  @keyframes unfoldCats { from { opacity: .7; transform: scale(.96,.88) } }
+}
+.petActions strong { font-size: inherit; letter-spacing: 0 }
 .identity { max-width: 166px; }
 .nameLine { display: flex; align-items: center; }
 .nameLine svg {
@@ -1497,7 +1592,7 @@ aside {
   stroke-width: 2;
   color: inherit;
 }
-#name, #state, #petList span {
+#name, #state {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1520,7 +1615,8 @@ aside {
 .compact-top aside > :not(#pause, #sound, #toggleUI) {
   display: none;
 }
-:is(#toggleUI, #more)[aria-expanded="false"] svg { transform: scaleX(-1) }
+#toggleUI[aria-expanded="false"] svg,
+#more[aria-expanded="true"] svg { transform: scaleX(-1) }
 @media (prefers-reduced-motion: no-preference) {
   :is(#toggleUI, #more) svg { transition: transform 180ms ease }
   /* Only the tools change shape and position. Keep the live room out of the snapshots. */
@@ -1638,10 +1734,13 @@ body.ui-hidden #toggleUI {
   transition: opacity 0.2s;
 }
 body.ui-hidden #toggleUI:is(:focus-visible, :hover) { opacity: 1 }
+/* Leave the focused cat in view. Centre the profile for a cat outside the room. */
+body:has(#household[open]) :is(header,aside,.bar,nav,#extras,#pin,#heart,#toast) { visibility: hidden }
 #household {
-  --pad: clamp(14px, 3vw, 24px);
-  width: min(720px, 95vw);
-  height: min(748px, 94dvh);
+  --pad: 14px;
+  position: fixed; margin: 0; inset: 16px auto auto 16px;
+  width: min(390px,46vw); height: min(558px,calc(100dvh - 32px));
+  border-radius: 21px;
   max-height: calc(100dvh - 16px - env(safe-area-inset-bottom));
   font-size: 14px;
 }
@@ -1649,23 +1748,22 @@ body.ui-hidden #toggleUI:is(:focus-visible, :hover) { opacity: 1 }
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
-.houseHead, .welcome, .houseFoot, .petActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.houseHead, .houseFoot, .petActions {
+  display: flex; align-items: center; gap: 8px;
 }
-.houseHead, .houseFoot { padding: 14px var(--pad) }
-.houseHead { background: #ffefd6; gap: 12px }
-.houseHead h2 { font-size: 22px; margin: 0; letter-spacing: .05em }
-#petCount {
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 20px;
-  background: #fffaf0;
-  color: #914623;
+.houseHead, .houseFoot { padding-inline: var(--pad) }
+.houseHead {
+  gap: 6px; justify-content: start; padding-block: 8px;
+  background: #fff2df;
+  border-bottom: 1px solid var(--rule);
+}
+.houseHead h2 { font-size: 17px; line-height: 1.35; margin: 0 auto 0 0; letter-spacing: .04em; overflow-wrap: anywhere }
+#petPosition {
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 500;
 }
-.welcome { margin-left: auto }
 #household button {
   background: #f5e6d1;
   color: #63351b;
@@ -1690,46 +1788,33 @@ body.ui-hidden #toggleUI:is(:focus-visible, :hover) { opacity: 1 }
   padding: 0 10px;
 }
 #household input { font-size: 16px; cursor: text }
-#household select { width: 205px }
-#household #welcomePet { background: #61402a; color: white }
+#household #welcomePet { min-height: 44px; width: 100%; background: #994923; color: white }
 #household #welcomePet:focus-visible { outline-color: white }
 #household #savePets:hover, #household #welcomePet:hover:enabled { background: #803917 }
-#household #petList button[aria-pressed="true"]:hover { background: #803917 }
-.houseBody {
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 30% minmax(0, 1fr);
-}
-#petList, .petEditor { overflow: auto; overscroll-behavior: contain }
-#petList {
-  display: flex;
-  flex-direction: column;
-  padding: 14px;
-  gap: 6px;
-  background: #faf3e8;
-  border-right: 1px solid var(--rule);
-}
-#household #petList button {
-  display: flex;
-  flex: none;
-  justify-content: start;
-  text-align: left;
-  gap: 10px;
-  padding: 10px;
-  background: none;
-}
-#petList span { font-size: 15px }
-#petList small { display: block; font-size: 12px; font-weight: 400; margin-top: 4px }
-#household #petList [aria-pressed="true"] { background: #914623; color: white }
-#household #petList button[aria-pressed="false"]:hover { background: #f5e6d1 }
+.houseBody { min-height: 0; display: grid; grid-template-columns: 100%; grid-template-rows: minmax(0,1fr) }
+.petEditor { padding: 12px var(--pad); overflow: auto; overscroll-behavior: contain; touch-action: pan-y }
 #household svg { width: 42px; height: 42px; flex: none; color: #79401e }
-.petEditor { padding: 16px var(--pad) }
 .petProfile {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 46%;
-  gap: 14px;
-  align-items: center;
+  display: grid; grid-template-columns: minmax(0,1fr) 47%; gap: 8px;
+  align-items: center; padding: 12px;
+  background: #faf1e1; border-radius: 18px;
 }
+.petIdentity { min-width: 0; overflow-wrap: anywhere }
+#petTemper {
+  display: inline-block; padding: 3px 9px; font-size: 12px; line-height: 1.45;
+  border-radius: 16px; color: #875024; background: #efdfc7;
+}
+#journalName { font-size: 25px; color: #542e19; margin: 6px 0; line-height: 1.25 }
+#petInfo, #petTraits { color: #725a47; font-size: 13px; line-height: 1.55 }
+#petTraits { display: flex; flex-wrap: wrap; column-gap: .8em }
+#household #journalToggle { margin-top: 12px; max-width: 100%; white-space: normal; line-height: 1.35 }
+#household #journalToggle svg { flex: none }
+#nameLabel { display: block; font-weight: 600; margin: 8px 0 4px }
+#petName { margin-bottom: 6px }
+#favoriteToy { margin-top: 12px; font-size: 13px; color: #914334 }
+#meetPet { padding: 12px 4px 6px; color: #725a47; line-height: 1.65 }
+#meetPet p { margin: 6px 0 14px }
+#household.meeting .petEditor { align-content: center }
 #household #turnPet {
   position: relative;
   padding: 0;
@@ -1746,13 +1831,28 @@ body.ui-hidden #toggleUI:is(:focus-visible, :hover) { opacity: 1 }
   height: 20px;
 }
 #coatPreview { cursor: pointer; touch-action: manipulation }
+.portrait { position: relative }
+#household #zoomPet {
+  position: absolute;
+  bottom: 3px;
+  left: 3px;
+  padding: 0;
+  width: 32px;
+  min-height: 32px;
+  border-radius: 50%;
+}
+#household #zoomPet svg { width: 18px; height: 18px; color: inherit }
+#zoomPet[aria-pressed="true"] path:last-child { display: none }
+#household [hidden] { display: none !important }
+
 .accessories, #collars {
   display: flex;
   align-items: center;
   gap: 6px;
 }
-.accessories { margin-top: 8px; font-weight: 700 }
-#collars { flex: 1; justify-content: space-between; gap: 0 }
+.accessories { font-weight: 700 }
+.petActions, .accessories { flex-wrap: wrap; gap: 5px; padding: 10px 0; font-size: 13px }
+#collars { flex: 1 0 220px; justify-content: space-between; gap: 0 }
 #household #collars button, #household #petBell {
   min-height: 34px;
   padding: 0 8px;
@@ -1779,87 +1879,68 @@ body.ui-hidden #toggleUI:is(:focus-visible, :hover) { opacity: 1 }
 #household #petBell { display: flex; gap: 3px }
 #household #petBell svg { width: 18px; height: 18px; color: inherit }
 #household #petBell[aria-pressed="true"] svg { fill: #ffd553; stroke: #63351b }
-.coatActions {
-  display: flex;
-  align-items: center;
-  margin: 10px 0 7px;
-  gap: 6px;
-  font-weight: 700;
+#outing:not([hidden]) {
+  display: flex; align-items: center; gap: 10px; padding: 14px 0;
+  border-bottom: 1px solid var(--rule);
 }
-#household .coatActions button {
-  display: inline-flex;
-  padding: 0 10px;
-  gap: 4px;
-  min-height: 34px;
-  font-size: 13px;
+#household #outing svg { flex: none; color: #936238; width: 20px; height: 20px }
+#household #takeWalk { flex: none; padding-inline: 12px; background: #61402a; color: white }
+#tripNote { flex: 1; color: #725a47; line-height: 1.45; font-size: 13px; overflow-wrap: anywhere }
+.petActions { border-block: 1px solid var(--rule) }
+#petPosition { margin-right: auto; color: #725a47 }
+#household #sendOut {
+  display: flex; margin: 12px 0 0 auto; line-height: 1.35; padding: 4px;
+  font-size: 13px; background: none; color: #93411f; white-space: normal;
 }
-#household #undoMark { margin-left: auto; background: none }
-#household #shuffleMark svg { width: 17px; height: 17px; color: inherit }
-.petTitle, .petEditor label { display: block; font-weight: 700; margin-bottom: 6px }
-.petTitle { margin-top: 15px }
-#petInfo { white-space: pre-line; color: #725a47; margin-top: 5px; font-size: 13px }
-#coats, #tempers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px }
-#tempers { grid-template-columns: repeat(3, 1fr) }
-#household #coats button { padding: 5px 2px; font-size: 12px; gap: 3px }
-#household #tempers button { padding: 0 2px; font-size: 13px }
-#household #coats svg { width: 34px; height: 34px }
-#coats:has(:nth-child(9)) { grid-template-columns: repeat(3, 1fr) }
-#household #coats:has(:nth-child(9)) button {
-  display: flex;
-  gap: 5px;
-  padding: 3px 0;
-  justify-content: center;
+#household #sendOut:hover { text-decoration: underline; text-underline-offset: 3px }
+.houseFoot { border-top: 1px solid var(--rule); justify-content: end; background: #fffcf7; flex-wrap: wrap; padding-block: 9px }
+#saveNote {
+  flex: 1; color: #725a47; font-size: 12px; line-height: 1.45;
+  overflow-wrap: anywhere; max-height: 4.35em; overflow: auto;
 }
-#household #coats:has(:nth-child(9)) svg { width: 28px; height: 28px }
-.petActions { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule) }
-#household #sendOut { background: none; color: #93411f; margin-left: auto }
-.houseFoot { border-top: 1px solid var(--rule); flex-wrap: wrap }
-#saveNote { margin-right: auto; color: #725a47; font-size: 12px }
-#household #savePets { min-width: 90px }
+#household #savePets { min-width: 86px }
+#removePet { width: min(410px,92vw); height: fit-content; padding: 24px; overflow: auto; overflow-wrap: anywhere }
+#removeTitle { font-size: 19px; margin: 0; line-height: 1.5 }
+#removeExplain { font-size: 14px; line-height: 1.7; color: #725a47; margin: 12px 0 22px }
+#removePet div { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px }
+#removePet button { background: #f5e6d1; font-size: 14px; min-height: 42px; padding: 10px 14px; border-radius: 12px; white-space: normal }
+#removePet #confirmRemove { color: white; background: #a04327; outline-color: white }
 @media (max-width: 620px) {
-  #household { height: min(778px, 96dvh); border-radius: 18px }
-  .petProfile { gap: 8px }
-  .accessories { gap: 4px; margin-top: 4px }
+  #petInfo, #petTraits { font-size: 12px }
+  #journalName { font-size: 21px }
   #household #collars button, #household #petBell { padding-inline: 5px; font-size: 12px }
   #collars button:not([data-collar=""])::before { width: 19px; height: 19px }
-  .coatActions { margin-block: 4px }
-  #household .coatActions button { font-size: 12px; padding-inline: 8px }
-  .houseHead { flex-wrap: wrap; padding-block: 9px; gap: 7px }
-  .houseHead h2 { font-size: 19px }
-  .welcome { width: 100% }
-  #household select { width: 0; flex-grow: 1; font-size: 16px }
-  .houseBody { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) }
-  #petList { flex-direction: row; padding: 8px var(--pad); border: none; gap: 4px }
-  #household #petList button { flex-direction: column; align-items: center; gap: 3px; padding: 5px 6px; width: 62px }
-  #petList span { max-width: 100%; font-size: 12px }
-  #petList small { display: none }
-  #household svg { width: 33px; height: 33px }
-  .petEditor { padding-block: 12px }
-  .petTitle { margin-top: 10px }
-  #household #tempers button { font-size: 12px }
-  .petActions { margin-top: 12px; padding-top: 10px; gap: 4px }
-  #household .petActions button { font-size: 12px; padding: 0 8px; flex: 1 0 auto }
-  .houseFoot { padding-block: 9px; justify-content: end; gap: 6px }
-  #saveNote { width: 100% }
+  #household .petActions button { min-height: 34px }
+  .houseFoot { gap: 6px }
 }
-@media (max-width: 620px) and (max-height: 740px) {
-  #household { height: 97dvh }
-  #household #coats svg { width: 26px; height: 26px }
-  #household #coats button { padding-block: 3px; gap: 1px }
-  .houseFoot, .houseHead, .petEditor { padding-block: 6px }
-  #petList { padding-block: 4px }
-  .petTitle, .petActions { margin-top: 6px }
-  .petTitle, .petEditor label { margin-bottom: 3px }
-  .petActions { padding-top: 4px }
-  #household .coatActions button { min-height: 29px }
-  #household .petActions button, #household #tempers button { min-height: 34px }
+@media (max-height: 700px) {
+  #outing:not([hidden]) { padding: 9px 0 }
+  #household #sendOut { margin-top: 4px }
+}
+#household:not(.detached)::backdrop { background: transparent; backdrop-filter: none }
+#household.detached[open] { inset: 0; margin: auto; width: min(390px,96vw); height: min(558px,94dvh) }
+#household.meeting { height: min(452px,calc(100dvh - 32px)) }
+#household .houseHead button { min-height: 36px; width: 36px; font-size: 23px; padding: 0; flex: none }
+#household #backToCats svg { width: 19px; height: 19px; stroke-width: 2 }
+#household .petActions button { font-size: 12px; padding-inline: 9px }
+#household .houseFoot:has(#savePets:not([hidden])) #saveNote { flex-basis: 100% }
+@media (max-width: 760px) and (orientation: portrait) {
+  #household, #household.meeting {
+    width: min(420px,96vw); height: min(520px,61dvh);
+    inset: auto 0 max(8px,env(safe-area-inset-bottom)); margin-inline: auto;
+  }
+  #household .petProfile { padding: 9px 11px }
 }
 @media (max-height: 500px) {
-  .houseHead, .houseFoot { padding-block: 6px }
-  .houseHead h2 { font-size: 18px }
-  #household { border-radius: 14px }
+  #household .houseHead, #household .houseFoot { padding-block: 4px }
+  #household #meetPet { padding: 0 }
+  #household #meetPet p { font-size: 12px; line-height: 1.4; margin: 6px 0 }
+  #household #welcomePet { min-height: 36px }
+  #household .petProfile { padding: 6px 9px }
+  #household #petTraits { display: none }
+  #household #journalName { margin: 3px 0; font-size: 19px }
 }
-/* The journal shares the roster and the actual coat preview. */
+/* The journal shares the profile and the actual coat preview. */
 #household #journalToggle {
   display: inline-flex;
   align-items: center;
@@ -1878,16 +1959,7 @@ body.ui-hidden #toggleUI:is(:focus-visible, :hover) { opacity: 1 }
   height: 19px;
   color: inherit;
 }
-#household.reading #journalToggle { margin-left: auto }
-#journalName, .reading #petName, .reading .petProfile label, .reading .welcome { display: none }
-.reading #journalName {
-  display: block;
-  font-size: 24px;
-  line-height: 1.3;
-  margin: 0;
-  color: #693818;
-  overflow-wrap: anywhere;
-}
+.reading .petProfile { background: #eef3e9 }
 #household.reading .houseHead { background: #e6eee4 }
 #household.reading #journalToggle { background: #fffdf8 }
 #household.reading #turnPet {
@@ -1906,7 +1978,7 @@ body.ui-hidden #toggleUI:is(:focus-visible, :hover) { opacity: 1 }
   background: repeating-linear-gradient(45deg, #f8d49b, #f8d49b 4px, #ffdfac 4px, #ffdfac 8px);
   opacity: .8;
 }
-.reading .petProfile { padding: 6px 4px 0 }
+
 #journalPage { line-height: 1.5; padding-bottom: 4px }
 #journalPage h4 {
   display: flex;
@@ -1950,7 +2022,7 @@ body.ui-hidden #toggleUI:is(:focus-visible, :hover) { opacity: 1 }
 }
 #journalRecent time { font-size: 12px; color: #795938; font-variant-numeric: tabular-nums }
 @media (max-width: 620px) {
-  #household #journalToggle { margin-left: auto; padding-inline: 8px; font-size: 12px; min-height: 32px }
+  #household #journalToggle { padding-inline: 8px; font-size: 12px; min-height: 32px }
   .reading #journalName { font-size: 20px }
   .reading .petProfile { padding-top: 10px }
   #journalRecent li { gap: 8px; font-size: 13px }
@@ -2323,55 +2395,67 @@ body.dark-room:not(.review) #hour {
   #layoutEditor #sofaSwatches button { width: 23px; height: 23px; min-height: 0; padding: 0 }
 }
 
-/* Give longer room labels space without pushing the controls off the plan. */
-:is(:lang(en), :lang(fr), :lang(es)) #layoutTitle { letter-spacing: normal }
-:is(:lang(en), :lang(fr), :lang(es)) #layoutGuide { flex: 1 1 160px }
-:is(:lang(en), :lang(fr), :lang(es)) #layoutEditor .layoutTop { flex-wrap: wrap }
-:is(:lang(en), :lang(fr), :lang(es)) #layoutEditor #pieceList button { white-space: normal }
-@media (max-width: 960px) {
-  :is(:lang(en), :lang(fr), :lang(es)) #layoutGuide { display: none }
-}
-@media (min-width: 600px) and (max-height: 500px) {
-  :is(:lang(en), :lang(fr), :lang(es)) .layoutBody { grid-template-columns: minmax(0, 1fr) 288px }
-}
-@media (max-width: 760px) and (max-height: 500px) {
-  :is(:lang(en), :lang(fr), :lang(es)) #layoutEditor #roomSizes button { flex-direction: column; gap: 0; padding: 2px 5px }
-  :is(:lang(en), :lang(fr), :lang(es)) #roomFinishes button { flex-direction: column; gap: 1px; padding: 2px 6px }
-  :is(:lang(en), :lang(fr), :lang(es)) #layoutEditor .layoutActions button { padding-inline: 5px }
-}
-@media (max-width: 375px) {
-  :is(:lang(en), :lang(fr), :lang(es)) #layoutEditor #roomFinishes button { flex-direction: column; gap: 2px; padding: 3px }
-  :is(:lang(en), :lang(fr), :lang(es)) #layoutEditor #saveRoom { padding-inline: 10px }
-  :is(:lang(en), :lang(fr), :lang(es)) #layoutEditor .layoutTop { padding-inline: 9px }
-  :is(:lang(en), :lang(fr), :lang(es)) #layoutTitle { font-size: 16px }
+/* Let the adoption picker use the remaining space beside the title and count. */
+@media (min-width: 621px) {
+  :is(:lang(de), :lang(ko)) .houseHead { flex-wrap: wrap; gap: 8px }
+  :is(:lang(de), :lang(ko)) .houseHead h2 { letter-spacing: normal }
 }
 
-/* Keep the name and the replay controls legible with Latin text. */
-:is(:lang(en), :lang(fr), :lang(es)) :is(#name, #state, .options strong, #pieceTitle) { letter-spacing: normal }
-:is(:lang(en), :lang(fr), :lang(es)) #name { font-size: 17px }
-:is(:lang(en), :lang(fr), :lang(es)) .identity { min-width: 108px }
-:is(:lang(en), :lang(fr), :lang(es)) #demoPhase { white-space: normal; line-height: 1.15; letter-spacing: normal }
-:is(:lang(en), :lang(fr), :lang(es)) #number { font-size: 12px }
-@media (min-width: 611px) {
-  :is(:lang(en), :lang(fr), :lang(es)) #reviewTop :is(#reviewFight, #reviewShoji, #reviewTunnel) { min-width: 13em }
+/* Give longer room labels space without pushing the controls off the plan. */
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutTitle { letter-spacing: normal }
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutGuide { flex: 1 1 160px }
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutEditor .layoutTop { flex-wrap: wrap }
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutEditor #pieceList button { white-space: normal }
+@media (max-width: 960px) {
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutGuide { display: none }
 }
-@media (min-width: 961px) and (max-width: 1100px) {
-  :is(:lang(en), :lang(fr), :lang(es)) #reviewTop #playModes button { padding: 0 6px }
+@media (min-width: 600px) and (max-height: 500px) {
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) .layoutBody { grid-template-columns: minmax(0, 1fr) 288px }
 }
+@media (max-width: 760px) and (max-height: 500px) {
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutEditor #roomSizes button { flex-direction: column; gap: 0; padding: 2px 5px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #roomFinishes button { flex-direction: column; gap: 1px; padding: 2px 6px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutEditor .layoutActions button { padding-inline: 5px }
+}
+@media (max-width: 375px) {
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutEditor #roomFinishes button { flex-direction: column; gap: 2px; padding: 3px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutEditor #saveRoom { padding-inline: 10px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutEditor .layoutTop { padding-inline: 9px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #layoutTitle { font-size: 16px }
+}
+
+/* Reserve room for the cat picker beside the tabs in landscape. */
+@media (min-width: 667px) and (max-width: 790px) and (max-height: 530px) {
+  :is(:lang(ru), :lang(de)) #reviewTop .modes button { font-size: 11px; padding-inline: 3px }
+}
+@media (max-width: 570px) and (min-height: 501px) {
+  :is(:lang(ru), :lang(de)) #traffic { left: 0; right: auto; width: max-content; max-width: 94vw; white-space: normal }
+}
+@media (max-width: 430px) {
+  :is(:lang(ru), :lang(de)) .toggle button { font-size: 11px }
+  :is(:lang(ru), :lang(de)) .toggle { gap: 4px }
+}
+
+/* Keep the name and the replay controls legible in Latin and Cyrillic scripts. */
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) :is(#name, #state, .options strong, #pieceTitle) { letter-spacing: normal }
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #name { font-size: 17px }
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) .identity { min-width: 108px }
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #demoPhase { white-space: normal; line-height: 1.15; letter-spacing: normal }
+:is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #number { font-size: 12px }
 @media (max-width: 620px), (max-height: 500px) {
-  :is(:lang(en), :lang(fr), :lang(es)) #name { font-size: 14px }
-  :is(:lang(en), :lang(fr), :lang(es)) .identity { min-width: 91px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #name { font-size: 14px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) .identity { min-width: 91px }
 }
 @media (min-width: 791px) and (max-width: 960px) {
-  :is(:lang(en), :lang(fr), :lang(es)) #reviewTop .modes button { padding: 0 5px; font-size: 12px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #reviewTop .modes button { padding: 0 5px; font-size: 12px }
 }
 @media (max-width: 475px) {
-  :is(:lang(fr), :lang(es)) .reviewLine:first-child { flex-wrap: wrap; justify-content: space-evenly }
-  :is(:lang(fr), :lang(es)) .reviewLine #demoPhase { flex-basis: 100%; text-align: center }
-  :is(:lang(en), :lang(fr), :lang(es)) #reviewTop .modes button { padding: 0 2px; font-size: clamp(10px, 2.85vw, 12px) }
-  :is(:lang(en), :lang(fr), :lang(es)) #reviewTop #soloModes button { font-size: clamp(9px, 2.75vw, 12px); padding: 0 2px }
-  :is(:lang(en), :lang(fr), :lang(es)) #reviewBar { padding-inline: 9px }
-  :is(:lang(en), :lang(fr), :lang(es)) #contacts { flex-wrap: wrap }
+  .reviewLine:first-child { flex-wrap: wrap; justify-content: space-evenly }
+  .reviewLine #demoPhase { flex-basis: 100%; text-align: center }
+  #reviewTop > button { padding-inline: 5px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #reviewTop .modes button { padding: 0 2px; font-size: clamp(10px, 2.85vw, 12px) }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #reviewBar { padding-inline: 9px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) #contacts { flex-wrap: wrap }
 }
 
 /* Use the native language name, including when the browser chose it. */
@@ -2386,6 +2470,10 @@ body.dark-room:not(.review) #hour {
   white-space: nowrap;
 }
 #settings svg { width: 19px; height: 19px }
+@media (max-width: 390px) {
+  #settings[data-short-name] #currentLanguage { display: none }
+  #settings[data-short-name]::after { content: attr(data-short-name) }
+}
 @media (max-width: 1100px) {
   #settings { padding-inline: 7px 9px; gap: 3px; font-size: 12px }
   #settings svg { width: 16px; height: 16px }
@@ -2407,14 +2495,14 @@ body.dark-room:not(.review) #hour {
 }
 @media (max-width: 374px) {
   #settings { padding-inline: 5px 7px }
-  :is(:lang(en), :lang(fr), :lang(es)) .identity { min-width: 81px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) .identity { min-width: 81px }
 }
 @media (max-width: 359px) and (min-height: 501px) {
   body:not(.compact-top) .toggle .active { display: none }
   body:not(.compact-top) .toggle button { width: 44px }
 }
 @media (max-width: 350px) {
-  :is(:lang(en), :lang(fr), :lang(es)) .identity { min-width: 74px }
+  :is(:lang(en), :lang(fr), :lang(es), :lang(ru), :lang(de)) .identity { min-width: 74px }
   #settings svg { display: none }
 }
 

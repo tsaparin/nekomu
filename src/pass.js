@@ -22,6 +22,7 @@ const walkingModes = new Set([
   'plushSearch',
   'visitorWalk',
   'snack',
+  'drinkwalk',
   'flee',
   'pursue',
   'meet',
@@ -63,7 +64,9 @@ function planRoutes() {
     c.rank = 0;
     c.warnTail = 0;
     c.plus = c.minus = 0;
-    c.girth = c.size * (0.075 + 0.014 * c.plump);
+    c.leftGap = c.rightGap = c.stopGap = Infinity;
+    c.sleeperAhead = null;
+    c.girth = c.size * (0.075 + 0.014 * c.plump + 0.01 * c.coatUniforms.coatLength.value);
   }
   for (let i = 0; i < cats.length; i++) {
     let a = cats[i];
@@ -184,6 +187,20 @@ function passObject(c, b, f, r, dot, cross) {
   let clearance = w + c.girth + 0.009;
   let start = 0.61 + len + clearance * 0.71 + 0.18 * max(0, c.pace - 0.55);
   if (f > start || f < -0.27 - len || abs(lateral) > clearance + 0.026) return;
+  // Two resting cats can each offer a sidestep straight into the other.
+  // Measure the gap from the body, not the lane we hoped to take.
+  const across = lateral - c.lane;
+  const gap = f - len - 0.31 * c.size; // leave room for the muzzle
+  const resting = f > 0 && !b.travelling && !c.partner && restLoad(b) > 0.5;
+  if (resting && abs(across) < clearance - 0.032 * c.size) {
+    if (b.mode === 'nap' && f < napExtent(b, c.dir) + 0.59 * c.size &&
+        (!c.sleeperAhead || range(c.p, b.p) < range(c.p, c.sleeperAhead.p)))
+      c.sleeperAhead = b;
+    if (across < 0) c.leftGap = min(c.leftGap, gap);
+    else c.rightGap = min(c.rightGap, gap);
+    c.stopGap = min(c.stopGap, max(c.leftGap, c.rightGap));
+    if (c.guided && range(c.goal, b.p) < 0.18 * b.size) c.stopGap = min(c.stopGap, gap);
+  }
   const keepSign = c.passKey === b.id && t - c.lastPass < 0.5 && c.passSign;
   let sign =
     keepSign && abs(lateral) < 0.09
@@ -210,10 +227,99 @@ function passObject(c, b, f, r, dot, cross) {
       x *= 0.25;
       c.give = min(c.give, 0.55);
     }
+    if (!altClear && resting) c.stopGap = min(c.stopGap, gap);
   }
   offer(c, b, x, f);
   if (f > 0.02) c.give = min(c.give, 1 - 0.28 * sm(0.086, 0.238, need) * ahead * past);
 }
+// Keep the tapped destination. Step out far enough to turn back towards
+// it, checking both the midpoint and the end of the detour for other cats.
+function aroundRest(c) {
+  const side = c.passSign || 1;
+  for (const sign of [side, -side]) {
+    const p = ahead(c.p, c.dir + sign * 1.39, 0.64 * c.size);
+    if (straightWalk(c.p, p) && nearestCatDist(p, c) > 0.36 &&
+        nearestCatDist(p.clone().lerp(c.p, 0.5), c) > 0.31) return p;
+  }
+  return null;
+}
+
+// A route can be interrupted by a command during the jump or visit. Only
+// the completed action owns the return trip, never the user's command queue.
+function resumeWalkToGoal(c, trip) {
+  go(c, trip.goal, trip.mode);
+  c.guided = trip.guided;
+}
+
+// A stretched sleeper takes up more of the flight path when lying
+// lengthways. Leave space for rear toe-off and the landing runout.
+function napExtent(host, dir) {
+  return host.size * (0.17 + (host.curl > 0.55 ? 0 : 0.15 * abs(cos(host.dir - dir))));
+}
+function openBound(c, landing, dir) {
+  if (!straightWalk(c.p, landing) || !clear(landing, 0.52, c)) return false;
+  const length = range(c.p, landing);
+  for (const other of cats) {
+    if (other === c || other.place || tucked(other)) continue;
+    const dx = other.p.x - c.p.x, dz = other.p.z - c.p.z;
+    const along = dx * sin(dir) + dz * cos(dir);
+    if (along <= 0 || along >= length || abs(dx * cos(dir) - dz * sin(dir)) > 0.3) continue;
+    // Only low, settled sleepers may be under the middle of the arc.
+    const depth = napExtent(other, dir);
+    if (other.mode !== 'nap' || other.partner || other.flight || other.curl + other.recline < 0.96 ||
+        along < depth + 0.51 * c.size || length - along < depth + 0.43 * c.size ||
+        other.since + other.timer - t < 1.2) return false;
+  }
+  return true;
+}
+
+// Once the route is decided, the room and viewer take the same steps.
+function startSleeperPass(c, host, { landing, exit }) {
+  const trip = { goal: c.goal.clone(), mode: c.mode, guided: c.guided };
+  if (!landing) return visitRestingCat(c, host, null, { ...trip, exit });
+  if (!openBound(c, landing, yaw(c.p, landing))) return false;
+  launch(c, landing, 'bound');
+  c.flight.trip = trip;
+  return true;
+}
+
+function tryPassSleeper(c, host, dest) {
+  if (t < c.passAgain || c.detour || c.toCover || c.plush || restLoad(c) > 0.2 || inReplay(c) || roomActivity === 'quiet' ||
+      !readyForPrank(c, true) || !readyForPrank(host, true) || host.mode !== 'nap' || host.quietNap ||
+      host.snuggleWith || host.curl + host.recline < 0.96 || host.since + host.timer - t < 1.5) return false;
+  const dir = yaw(c.p, dest);
+  const offset = yaw(c.p, host.p) - dir;
+  const along = range(c.p, host.p) * cos(offset);
+  const distance = range(c.p, dest);
+  if (abs(ang(dir - c.dir)) > 0.3 || abs(sin(offset)) > 0.36 || along < 0.37 || distance < along + 0.16) return false;
+
+  // One decision per encounter. An ordinary sidestep is still the most
+  // common response, especially for a sleepy cat.
+  const draw = motionRandom(c), energy = gestureEnergy(c);
+  const bold = c.habit === lively || habitKey(c) === 'explorer';
+  const activity = roomActivity === 'low' ? 0.45 : 1;
+  const sprint = c.mode === 'sprint';
+  const leap = activity * (0.09 + 0.25 * energy + (bold ? 0.1 : 0) + (sprint ? 0.24 : 0));
+  const poke = sprint ? 0 : activity * (0.06 + 0.16 * energy + (bold ? 0.12 : 0)) * catInterest(c);
+  const choice = draw();
+  c.passAgain = t + draw(8, 15);
+  if (choice >= leap + poke) return false;
+  if (choice < leap) {
+    const landing = ahead(c.p, dir, min(distance, along + napExtent(host, dir) + draw(0.48, 0.56) * c.size));
+    return startSleeperPass(c, host, { landing });
+  }
+  if (isAloof(c) || gentleVisit(host) || followingCommand(host) ||
+      t < max(c.socialCooldown, host.socialCooldown, host.quietUntil) || host.since + host.timer - t < 6) return false;
+  // Give the sleeper a real path off the line before asking it to move.
+  const side = sin(host.dir - dir) > 0 ? 1 : -1;
+  for (const sign of [side, -side]) {
+    const exit = ahead(host.p, dir + sign * 1.36, draw(0.87, 1.26));
+    if (!teaseExitFree(host.p, exit, c, host)) continue;
+    return startSleeperPass(c, host, { exit });
+  }
+  return false;
+}
+
 function roomStep(c, dt, drive, dist) {
   let old = c.lane,
     S = c.size;
@@ -255,10 +361,9 @@ function courseYaw(c, p) {
 }
 // Shift the turning centre towards the hind feet on a tight corner.
 // Do not move a reserved take-off point, or orbit a nearby destination.
-function steerBody(c, dt, want, drive, dist) {
+function steerBody(c, dt, want, drive, dist, rest) {
   let error = ang(c.heading - c.dir);
   if (abs(error) > 2.94 && abs(c.yawRate) > 0.32 && error * c.yawRate < 0) error -= Math.sign(error) * TAU;
-  const rest = cl((c.curl || 0) + (c.recline || 0) + (c.sit || 0) + (c.stretch || 0) + (c.bend || 0));
   const free = (1 - rest) * (c.flight?.ready ? 0 : 1);
   const limit = c.mode === 'pet' ? 2.35 : mix(c.spinAway ? 5.2 : 3.02, 2.22, sm(0.36, 1.65, c.speed));
   const intended = cl(6.6 * error, -limit, limit) * free;
@@ -301,13 +406,14 @@ function contactBody(c) {
   let S = c.size,
     si = sin(c.dir) * S,
     co = cos(c.dir) * S,
-    r = c.plump * 0.012;
+    r = c.plump * 0.012,
+    coat = c.coatUniforms.coatLength.value;
   let points = c.contacts ?? (c.contacts = Array.from({ length: 7 }, () => ({})));
   function disc(i, x, z, r) {
     let p = points[i];
     p.x = si * z + co * x;
     p.z = co * z - si * x;
-    p.r = r * S;
+    p.r = (r + coat * (z > 0.05 ? 0.012 : 0.008)) * S;
   }
   if (c.curl > 0.55) {
     disc(0, 0.018, 0, 0.151 + r);
@@ -327,7 +433,7 @@ function contactBody(c) {
   c.nDiscs = 7;
   disc(0, h, -0.133, 0.069 + r);
   disc(1, h * 0.55, -0.076, 0.063 + r);
-  disc(2, 0, -0.013, 0.058 + r);
+  disc(2, 0, -0.013, 0.058 + r + 0.009 * c.plump ** 2);
   disc(3, f * 0.52, 0.052, 0.062 + r);
   disc(4, f, 0.111 - 0.05 * c.sit, 0.067 + r * 0.74);
   disc(5, (f + n) * 0.5, 0.168 - 0.048 * c.sit, 0.051);
@@ -457,14 +563,14 @@ function separate(dt) {
       }
 }
 function mobility(c, other) {
-  if (c.wrestle || c.mode === 'spar' || (c.skirmish && c.mode !== 'sprint')) return 0;
+  if (c.foodFight || c.wrestle || c.mode === 'spar' || (c.skirmish && c.mode !== 'sprint')) return 0;
   if (isFighter(c) && c.mode === 'meet' && fight.planted) return 0;
   // On the approach, let the visitor take the whole correction.
-  if (other.flock?.back && other.flock.leader === c) return 0;
+  if ((other.flock?.back || other.flock?.seat) && other.flock.leader === c) return 0;
   // These poses have no walking cycle. Keep the paws at the bowl or
   // under the seated cat and let the passer take the correction.
   if (c.mode === 'drink' || c.mode === 'eat' || isCare(c.mode)) return 0;
-  if (c.mode === 'claw' || c.mode === 'tunnel') return 0;
+  if (c.mode === 'claw' || c.mode === 'tunnel' || c.mode === 'plushDrop') return 0;
   if (c === passenger || c.flight || tucked(c) || (c === curious && !c.travelling) || guardsRest(c) || c.mode === 'plushPick' || c.mode === 'tug') return 0;
   if (c.exit) return 0.02 + 0.03 * max(0, c.exit.position);
   return c.partner ? 0.1 : c.travelling ? 1 : 0.025;

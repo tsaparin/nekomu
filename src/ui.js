@@ -12,6 +12,7 @@ function focusMode(on) {
   }
   $('all').classList.toggle('active', !on);
   $('one').classList.toggle('active', on);
+  if (!catPicker.hidden) framePet();
   still = 0;
 }
 function pause(v) {
@@ -32,6 +33,7 @@ function markGoal(position) {
 }
 function doAction(id, point) {
   let c = selected;
+  if (!plannedCats.length) return notify('お出かけ中');
   if (id === 'tunnel' && !playTunnel.item) {
     const data = addTunnel(homeLayout, roomSize, true);
     if (!data) return notify('トンネルを置ける広さを確保してください。');
@@ -67,25 +69,21 @@ function doAction(id, point) {
     status();
     return;
   }
-  if (id === 'feed') {
-    placeFoodFromSky();
+  if (id === 'feed' || id === 'milk') {
+    serveMeal(id === 'feed' ? foodDrop : milkDrop);
     status();
     return;
   }
-  if (id === 'milk') {
-    placeMilkFromSky();
-    status();
-    return;
-  }
-  if (id === 'plush' && c.favoritePlush?.kind !== point) {
-    dropPlushFromSky(point);
+  if (id === 'newPlush' || (id === 'plush' && c.favoritePlush?.kind !== point)) {
+    const amount = Math.min(toySpace(),id === 'newPlush' ? Number($('toyAmount').value) || 1 : 1);
+    for (let i=0; i<amount; i++) dropPlushFromSky(point);
     status();
     return;
   }
   function command() {
     if (!cats.includes(c)) return;
     if (leaveTube(c, command)) return;
-    if (id === 'sleep' && (c.plush || c.mode === 'tug')) return napWithPlush(c);
+    if (id === 'sleep' && c.mode !== 'plushDrop' && (c.plush || c.mode === 'tug')) return napWithPlush(c);
     if (id === 'sleep' && c.sleepPlan) {
       // Extend the nap without rewinding a turn or rerolling a fall.
       const until = t - c.since + c.sleepPlan.duration;
@@ -121,6 +119,7 @@ function doAction(id, point) {
     }
     if (id === 'mat' && ((workArea.owner && workArea.owner !== c) || !clear(workArea.sitPoint, 0.44, c)))
       return notify('敷物の上はほかの猫が使っています');
+    if (putDownBeforeCommand(c, command)) return;
     disconnect(c);
     if (id === 'spar' && tryPrank(c, true)) return;
     if (id === 'sleep') return c.place ? highNap(c) : startFloorNap(c, { manual: true });
@@ -309,11 +308,11 @@ function notify(msg) {
 }
 function status() {
   const present = residents();
-  const pending = passenger || lastResident || requested !== cats.length || present !== requested;
+  const pending = passenger || lastResident || plannedCats.length !== cats.length || present !== plannedCats.length;
   const traffic = $('traffic');
   traffic.hidden = !pending;
   if (pending) {
-    const direction = passenger ? passenger.mode === 'enter' : lastResident || requested > present;
+    const direction = passenger ? passenger.mode === 'enter' : lastResident || plannedCats.length > present;
     const text = (paused ? tr('再開後に') : '') + (direction ? tr('入室') : tr('退室')) + (paused ? '' : tr('中')) +
       tr('　現在 ') + catCount(cats.length - (passenger?.mode === 'enter' ? 1 : 0));
     if (traffic.textContent !== text) traffic.textContent = text;
@@ -326,6 +325,11 @@ function status() {
     msg = posture?.kind === 'sleepBack' ? '仰向けでお昼寝' : 'のびのびお昼寝';
   }
   if (c.mode === 'chase' && mouseMode) msg = 'ネズミを追跡中';
+  if (!paused && c.mode === 'bonk') {
+    const { kind, prop } = c.bonk;
+    msg = tr(kind === 'angry' ? '{0}が当たってお怒り' :
+      kind === 'startled' ? '{0}が当たってびっくり！' : 'いたっ！{0}が当たった', tr(prop.title));
+  }
   if (c.mode === 'interfere' && c.interfere?.kind === 'cut') msg = '目の前に座り込んでいます';
   if (c.mode === 'wand' && c.nuzzle > 0.7) msg = '頬をすりすり';
   if (!paused && c.petHand) msg = c.handUrge > 0.25 ? 'もっとなでて' : c.handPress > 0.25 ? 'うっとり' : 'ごきげん';
@@ -369,10 +373,10 @@ function status() {
               ? '花瓶が倒れて水がこぼれた！'
               : tr(prop.title) + tr('が壊れた！');
   }
-  if (c.mode === 'drinkwalk')
-    msg = c.drinkTarget === 'puddle' ? 'こぼれた水へ向かっています' : 'ミルクへ向かっています';
-  if (c.mode === 'drink')
-    msg = c.drinkTarget === 'puddle' ? 'こぼれた水をぺろぺろ' : 'ミルクをぺろぺろ';
+  if (c.drinkTarget === 'puddle') {
+    if (c.mode === 'drinkwalk') msg = 'こぼれた水へ向かっています';
+    if (c.mode === 'drink') msg = 'こぼれた水をぺろぺろ';
+  } else if (c.mode === 'drink' && msg === labels.drink) msg = 'ミルクをぺろぺろ';
   if (c.mode === 'air')
     msg =
       c.flight?.style === 'pounce'
@@ -416,7 +420,7 @@ function status() {
         groomed: '毛づくろい',
       }[c.mode] || '遊んでいます'));
   if (c.sparPlan || c.skirmish || c.wrestle) msg = sparCue(c);
-  if (c.foodFight && c.partner) msg = tr('{0}とおやつを取り合い！', displayName(c.partner));
+  if (c.foodFight && c.partner) msg = mealLabel(c);
   if (c.mode === 'plushSearch')
     msg = c.plush.found ? 'お気に入りを探し中' : tr('{0}を見つけた！', tr(plushNames[c.plush.kind]));
   if (c.mode === 'plushPick') msg = c.plush.napRequested ? '一緒に寝ようね' :
@@ -454,18 +458,17 @@ function status() {
                 ? 'じっと観察'
                 : '横からちょいちょい';
   if (c.tube || c.reserved?.tunnel || (c.place?.tunnel && c.mode === 'perch')) msg = tubeCaption(c);
+  if (watchingSurprise(c)) msg = surpriseLabels[surprises.current.kind];
   let boxLabel = tr(tucked(c) ? '箱から出る' : '箱に入る');
   if ($('boxText').textContent !== boxLabel) $('boxText').textContent = boxLabel;
   if (paused) msg = '一時停止中';
   msg = tr(msg);
+  if (!plannedCats.length) msg = tr('お出かけ中');
+  else if (guestOf(c.id)) msg = tr('よその猫') + ' · ' + msg;
   if ($('state').textContent !== msg) $('state').textContent = msg;
-  for (const b of plushButtons) {
-    const favorite = b.dataset.plush === c.favoritePlush?.kind;
-    if (b.classList.contains('favorite') === favorite) continue;
-    b.classList.toggle('favorite', favorite);
-    if (favorite) b.setAttribute('aria-label', tr(plushNames[b.dataset.plush]) + tr('（お気に入り）'));
-    else b.removeAttribute('aria-label');
-  }
+  refreshPicker();
+  $('findFavorite').hidden = !c.favoritePlush;
+  if ($('toyAmount').closest('details').open) showToySpace();
   for (let b of actionButtons) {
     b.classList.toggle(
       'on',
@@ -768,6 +771,7 @@ function resize() {
   camera.near = 0.058;
   camera.far = 68;
   camera.updateProjectionMatrix();
+  if (household.open || !catPicker.hidden) framePet();
   still = 0;
 }
 addEventListener('resize', resize);
@@ -893,6 +897,19 @@ $('hideReview').onclick = toggleUI;
 $('leaveFighter').onclick = endFighter;
 $('hideFighter').onclick = toggleUI;
 const plushButtons = document.querySelectorAll('[data-plush]');
+function showToySpace() {
+  const select = $('toyAmount'), space = toySpace();
+  if (select.dataset.space === String(space)) return;
+  select.dataset.space = space;
+  const quantity = Math.min(space,Number(select.value) || 1);
+  select.replaceChildren(...Array.from({length:space},(_,i)=>new Option('× '+(i+1),i+1)));
+  if (!space) select.add(new Option('× 0',0));
+  select.value = quantity;
+  select.disabled = !space;
+  $('toyCount').textContent = (toyLimit-space)+' / '+toyLimit;
+  for (const b of plushButtons) b.disabled = !space;
+}
+$('toyAmount').closest('details').addEventListener('toggle',showToySpace);
 document.addEventListener('pointerdown', (e) => {
   if (!e.target.closest('#extras, #toggleUI')) closeExtras();
 });
@@ -916,7 +933,8 @@ $('extras').addEventListener('click', (e) => {
   } else if (button.dataset.tunnel) doAction('tunnel', { kind: button.dataset.tunnel });
   else if (button.dataset.shoji) doAction('shoji', { action: button.dataset.shoji });
   else if (button.dataset.claw) doAction('claw', button.dataset.claw);
-  else if (button.dataset.plush) doAction('plush', button.dataset.plush);
+  else if (button.dataset.plush) doAction('newPlush', button.dataset.plush);
+  else if (button.id === 'findFavorite') doAction('plush', selected.favoritePlush?.kind);
   else if (button.dataset.prop)
     doAction(
       'knock',
@@ -991,7 +1009,11 @@ $('full').onclick = async () => {
 };
 if (!document.fullscreenEnabled) $('full').hidden = true;
 addEventListener('keydown', (e) => {
-  if (layoutEditor.open || guide.open || household.open || settingsDialog.open) return;
+  if (layoutEditor.open || guide.open || household.open || settingsDialog.open || $('souvenirs')?.open || $('homePanel')?.open) return;
+  if (!catPicker.hidden && (e.code === 'Escape' || e.code === 'KeyH')) {
+    togglePicker(false);
+    if (e.code === 'Escape') return;
+  }
   if ((e.code === 'KeyH' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing) ||
       (e.code === 'Escape' && uiHidden)) {
     e.preventDefault();
@@ -1239,12 +1261,14 @@ function loop(ms) {
     requestAnimationFrame(loop);
     return;
   }
-  const running = !paused && !guide.open && !household.open && !settingsDialog.open;
+  const running = !paused && !guide.open && !household.open && !settingsDialog.open && !$('souvenirs')?.open && !$('homePanel')?.open;
   skyTick(running ? dt : 0);
+  if (running || surprises.finish !== roomFinish) syncSeason();
   if (running) {
     still = 0;
     for (let n = max(1, Math.ceil(dt / 0.017)), i = 0; i < n; i++) update(dt / n);
     for (let c of cats) pose(c, dt);
+    poseDrinking();
     posePlush();
   }
   if (still < 1.62) {
@@ -1257,8 +1281,10 @@ function loop(ms) {
   requestAnimationFrame(loop);
 }
 loadLayout();
+syncSeason();
 seed = 352848;
-while (cats.length < requested) addCat(false);
+planRoom();
+for (const id of plannedCats) addCat(false,id);
 count(requested, false);
 focusMode(false);
 view(0.1);
@@ -1268,7 +1294,7 @@ seed = Math.floor(Math.random() * 4294967296);
 $('loading').remove();
 if (location.protocol === 'file:') {
   for (const link of document.querySelectorAll('.notesLink')) {
-    link.href = 'https://espresso3389.github.io/nekomu/notes/';
+    link.href = 'https://nekomu.pet/notes/';
   }
 }
 const replayKind = new URLSearchParams(location.search).get('replay');

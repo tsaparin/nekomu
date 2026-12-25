@@ -111,6 +111,187 @@ export function checkCrowdFlow() {
   check(cats[0].den !== dens[0], 'picked a carton with a blocked entrance');
 }
 
+export function checkBlockedWalk() {
+  seed = 44;
+  const [c, left, right] = cats;
+  const goal = V(1.1, 0, 0);
+  const dt = 1 / 60;
+  function setup() {
+    cats = [c, left, right];
+    for (const a of cats) {
+      disconnect(a);
+      a.place = a.flight = a.ground = null;
+      resetSlip(a);
+      resetGaze(a);
+      a.speed = a.actual = a.motion = a.recline = a.sit = 0;
+      a.dir = a.heading = a.lastDir = a.root.rotation.y = a === c ? PI / 2 : 0;
+      a.p.set(a === c ? -1 : 0, 0, a === c ? 0 : a === left ? -0.18 : 0.18);
+      a.curl = a === c ? 0 : 1;
+      if (a === c) continue;
+      act(a, 'nap', 60);
+      a.sleepPlan.poses = null;
+      a.since -= 3;
+      a.quietNap = true;
+    }
+  }
+  function step() {
+    t += dt;
+    stepGroup(dt);
+    for (const a of cats) pose(a, dt);
+    for (const a of cats) {
+      if (a === c) continue;
+      if (a.mode !== 'nap' || hypot(a.p.x, a.p.z - (a === left ? -0.18 : 0.18)) > 0.001)
+        throw Error('displaced a sleeper');
+    }
+  }
+
+  // Hold the forward key. After the last footfall the paws should stay
+  // planted, even if the two neighbours suggest opposite passing sides.
+  setup();
+  manual = true;
+  act(c, 'manual');
+  for (let i = 0; i < 150; i++) step();
+  const stop = c.p.clone();
+  if (stop.x < -0.55 || stop.x > -0.36) throw Error('did not stop just before the sleepers');
+  for (let i = 0; i < 90; i++) {
+    step();
+    if (range(c.p, stop) > 0.002 || c.actual > 0.01 || c.ground.some(g => g.air))
+      throw Error('shuffling in front of the sleepers');
+  }
+  cats.pop();
+  for (let i = 0; i < 150; i++) step();
+  if (c.p.x < 0.35) throw Error('did not resume after the gap opened');
+  manual = false;
+
+  // A tap on the far side should take the walker round the group and
+  // back to the same destination, without squeezing between the sleepers.
+  setup();
+  go(c, goal);
+  c.guided = true;
+  let wide = false;
+  for (let i = 0; i < 480 && c.guided; i++) {
+    step();
+    if (abs(c.p.x) < 0.1 && abs(c.p.z) > 0.4) wide = true;
+    if (c.overlap > 0.01) throw Error('pushed into a sleeping cat');
+  }
+  if (!wide || range(c.p, goal) > 0.06) throw Error('lost the tapped destination');
+
+  // Stop beside an occupied goal instead of orbiting the sleeping cat.
+  setup();
+  cats.pop();
+  go(c, left.p);
+  c.guided = true;
+  for (let i = 0; i < 240 && c.guided; i++) step();
+  if (c.mode !== 'wait' || range(c.p, left.p) > 0.57 || c.overlap > 0)
+    throw Error('did not settle by the occupied goal');
+}
+
+export function checkSleeperPass() {
+  const [c, host, extra] = cats;
+  const goal = V(1.15, 0, 0), dt = 1 / 60;
+  const check = (ok, message) => { if (!ok) throw Error(message); };
+  function step() {
+    t += dt;
+    stepGroup(dt);
+    for (const a of cats) pose(a, dt);
+  }
+  function approach(trial) {
+    t = 100 + trial;
+    latest = -1e6;
+    cats = [c, host];
+    for (const a of cats) {
+      disconnect(a);
+      resetSlip(a);
+      resetGaze(a);
+      a.ground = a.flight = a.place = null;
+      a.speed = a.actual = a.sit = a.recline = a.motion = 0;
+      a.curl = a === host ? 1 : 0;
+      a.dir = a.heading = a.lastDir = a.root.rotation.y = a === c ? PI / 2 : 0;
+      a.size = a.catInterest = 1;
+      a.root.scale.setScalar(1);
+      a.p.set(a === c ? -1.3 : 0, 0, 0);
+      a.passAgain = a.quietUntil = a.socialCooldown = 0;
+    }
+    c.habit = lively;
+    act(host, 'nap', 60);
+    host.sleepPlan.poses = null;
+    host.since -= 3;
+    go(c, goal);
+    c.guided = true;
+    // Cancelling the preceding pair may have drawn a social cooldown.
+    seed = 34;
+    for (let i = 0; i < 140 && !c.passAgain; i++) step();
+  }
+
+  // Sample real encounters, leaving the choice of tactic to the cat.
+  let jump, visit, bypass;
+  for (let i = 0; i < 36 && (jump == null || visit == null || bypass == null); i++) {
+    approach(i);
+    if (c.flight?.trip) jump = i;
+    else if (c.teaseApproach?.trip) visit = i;
+    else if (c.passAgain) bypass = i;
+  }
+  check(jump != null && visit != null && bypass != null, 'missing a way past the sleeper');
+  approach(jump);
+  let crossed = false;
+  for (let i = 0; i < 360 && (c.flight || c.guided); i++) {
+    step();
+    if (c.mode === 'air' && abs(c.p.x) < 0.1) {
+      crossed = true;
+      check(c.p.y > 0.3, 'low jump over sleeper');
+    }
+    check(host.mode === 'nap' && host.p.length() < 0.001 && c.overlap < 0.005, 'disturbed sleeper');
+  }
+  check(crossed && range(c.p, goal) < 0.06, 'did not continue after landing');
+
+  approach(visit);
+  let touched = false, moved = false;
+  for (let i = 0; i < 800 && (c.partner || c.guided); i++) {
+    step();
+    if (c.visitPlan?.trip) {
+      const tap = teaseFrame(c, t - c.since);
+      const paw = joints[0][3].clone();
+      paw.x *= tap.paw;
+      paw.applyMatrix4(c.m[tap.paw > 0 ? 13 : 9]).multiplyScalar(c.size).applyQuaternion(c.root.quaternion).add(c.p);
+      if (tap.reach > 0.95 && paw.distanceTo(tap.contact) < 0.045) touched = true;
+    }
+    if (host.mode === 'nap') check(host.p.length() < 0.001, 'slid the sleeping host');
+    else if (!moved) {
+      check(touched && host.mode === 'walk', 'host left without a tap');
+      moved = true;
+    }
+    if (c.waitForPass) check(c.actual < 0.01, 'visitor walked into the rising host');
+  }
+  check(moved && !host.partner && !c.partner && abs(host.p.z) > 0.45 && range(c.p, goal) < 0.06,
+    'visitor did not pass after the host moved aside');
+
+  // If the escape route fills up during the tap, leave the host in place.
+  approach(visit);
+  for (let i = 0; i < 180 && !c.visitPlan; i++) step();
+  check(c.visitPlan?.trip, 'lost the second approach');
+  extra.p.copy(c.visitPlan.trip.exit);
+  extra.place = extra.flight = null;
+  act(extra, 'wait', 30);
+  cats.push(extra);
+  for (let i = 0; i < 240 && c.partner; i++) step();
+  check(!c.partner && host.mode === 'nap' && host.p.length() < 0.001 && c.guided && !c.waitForPass,
+    'asked the sleeper to walk into another cat');
+
+  // Lose the landing while crouching. A new command takes precedence
+  // over the original goal even if the cat never leaves the floor.
+  approach(jump);
+  extra.p.copy(c.flight.to);
+  extra.place = extra.flight = null;
+  act(extra, 'wait', 30);
+  cats.push(extra);
+  c.queue = () => act(c, 'sit', 5);
+  for (let i = 0; i < 90 && c.flight; i++) {
+    step();
+    check(c.mode !== 'air', 'jumped onto an occupied landing');
+  }
+  check(!c.flight && c.mode === 'sit' && !c.queue && !c.p.y, 'lost command while backing out of jump');
+}
+
 export function checkNeckStability() {
   seed = 42;
   latest = -1e9;
@@ -185,6 +366,29 @@ export function checkNeckStability() {
     if (f >= 30 && f < 60 && c.look > -0.6) throw Error('unstable focus between two cats');
   }
   if (c.look < 0.6) throw Error('did not follow the second cat');
+
+  // With feet inside the walkable patch the face can still cross a vertical
+  // boundary. Test the animated skin, keeping the navigation anchor fixed.
+  disconnect(c);
+  act(c, 'wait', 10);
+  cats = [c];
+  setShape(c, { ...pets[c.id], face: 'exotic', build: 'round' });
+  c.model.geometry = c.body.high;
+  c.speed = c.actual = c.turn = 0;
+  for (const [group, width, dir] of [[sofaGroup, 0.459, PI], [bookcaseGroup, shelfDepth / 2, 0]]) {
+    const origin = ahead(group.position, dir + PI, width + 0.234);
+    c.p.copy(origin);
+    c.dir = c.heading = c.lastDir = dir;
+    resetGaze(c);
+    pose(c, 1);
+    const { position, skinIndex, color } = c.model.geometry.attributes;
+    let reach = 0;
+    for (let i = 0; i < position.count; i++) {
+      if (skinIndex.getX(i) !== 39 || color.getX(i) < 0) continue;
+      reach = max(reach, V().fromBufferAttribute(position, i).applyMatrix4(c.m[39]).z * c.size);
+    }
+    if (reach > 0.236 || reach < 0.205 || !c.p.equals(origin)) throw Error('furniture clearance ' + reach);
+  }
 }
 
 // Use the actual flap and the live room, including the cats that have
@@ -192,7 +396,7 @@ export function checkNeckStability() {
 export function checkFullRoom() {
   seed = 123;
   paused = false;
-  count(MAX_CATS);
+  count(roomLimit);
   const streak = new Map();
   let full = 0;
   for (let frame = 0; frame < 170 * 30; frame++) {
@@ -204,7 +408,7 @@ export function checkFullRoom() {
         throw Error('invalid pose in full room ' + c.name);
     }
     posePlush();
-    if (cats.length !== MAX_CATS || passenger) continue;
+    if (cats.length !== roomLimit || passenger) continue;
     const floorCats = cats.filter((c) => !c.place && !c.flight && !c.den && c.p.y < 0.02);
     for (const [i, c] of floorCats.entries()) {
       for (let j = 0; j < i; j++) {
@@ -338,6 +542,8 @@ export function checkRoom() {
   advance(60);
   keptBed();
   check(!second.partner && second.head.y < 0.1, 'sleeper did not settle back');
+  // Wait for the visitor to clear the steps before placing it by the vase.
+  until(() => !cat.flight && !cat.place, 9, 'visitor still descending after a single reach');
 
   // Vase knocked by body bump spills water that another cat comes to lap.
   const vase = shelfProps.find((p) => p.id === 'vase');

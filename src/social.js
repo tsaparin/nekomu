@@ -67,6 +67,7 @@ function setAffinity(a, b, value) {
   const key = pairId(a, b);
   if (!key) return;
   affinityMap.set(key, cl(value, -1, 1));
+  if (key.split(':').some(id => !isOurs(+id))) return;
   changedBonds.add(key);
   scheduleHouseholdSave();
 }
@@ -85,7 +86,7 @@ function resetAffinities() {
 function catInterest(c) {
   if (!c) return 0.55;
   if (typeof c.catInterest === 'number') return cl(c.catInterest, 0, 1);
-  return cl(profiles[c.id]?.catInterest ?? 0.55, 0, 1);
+  return cl(profiles[c.original ?? c.id]?.catInterest ?? 0.55, 0, 1);
 }
 
 function isAloof(c) {
@@ -167,7 +168,7 @@ function updatePursuit(runner) {
   // A role reversal needs a clear view of a nearby playmate. Neither
   // cat changes position or heading instantly, even on a tight U-turn.
   const swap = next.reverse;
-  if (swap && (range(hunter.p, runner.p) > 1.5 || !straightWalk(hunter.p, runner.p))) return;
+  if (swap && (runner.plush || range(hunter.p, runner.p) > 1.5 || !straightWalk(hunter.p, runner.p))) return;
   const [chaser, away] = swap ? [runner, hunter] : [hunter, runner];
   const goal = pursuitGoal(chaser, away, next);
   if (!goal) return;
@@ -218,7 +219,7 @@ function resetSocial(c) {
   c.humanHoldUntil = 0;
   c.humanRubNext = t + 5;
   c.socialCooldown = t + 3;
-  c.flock = null;
+  c.flock = c.foodFight = null;
   c.snuggleWith = null;
   c.sitSnug = null;
   c.sitPlay = null;
@@ -241,13 +242,8 @@ function clearFlock(c) {
 
 function socialLabel(c) {
   if (!c) return null;
-  if (c.foodFight && c.partner) return tr('{0}とおやつを取り合い！', displayName(c.partner));
-  if (c.flock?.kind === 'foodShare') return c.flock.leader ? tr('{0}と一緒におやつへ', displayName(c.flock.leader)) : '一緒におやつへ';
-  if (c.flock?.kind === 'foodFight') return 'おやつを狙っています';
-  if (c.mode === 'eat' && food.visible) {
-    const buddy = cats.find((o) => o !== c && o.mode === 'eat');
-    if (buddy) return tr('{0}と仲良くもぐもぐ', displayName(buddy));
-  }
+  const meal = mealLabel(c);
+  if (meal) return meal;
   if (c.flock?.kind === 'snuggle' && c.flock.leader) return tr('{0}のそばへ', displayName(c.flock.leader));
   if (c.flock?.kind === 'avoid') return 'ひとりの場所へ';
   if (
@@ -285,7 +281,7 @@ function socialCanAct(c) {
   if (!c || c.thunder || c.plush || !autonomousAllowed(c)) return false;
   if (c.exit || c === passenger || !isResident(c)) return false;
   if (c.flight || c.place || c.reserved || c.den || c.partner || c.feather) return false;
-  if (c === curious || c === ballOwner || c === foodOwner) return false;
+  if (c === curious || c === ballOwner || mealOf(c)) return false;
   if (c.mode === 'wait' && c.timer > 10) return false;
   if (c.mode === 'napCircle' || guardsRest(c)) return false;
   return true;
@@ -411,74 +407,7 @@ function tickSocial(c, dt) {
 function tickFlockMember(c) {
   const f = c.flock;
   if (!f) return;
-  if (f.kind === 'food') {
-    if (
-      !food.visible ||
-      t > f.until ||
-      c === foodOwner ||
-      c.partner ||
-      c.flight ||
-      c.place ||
-      c.den ||
-      c.exit ||
-      c === passenger ||
-      !autonomousAllowed(c)
-    ) {
-      c.flock = null;
-      return;
-    }
-    if (c.mode === 'walk') {
-      if (range(c.p, c.goal) < 0.14) {
-        f.arrived = true;
-        c.heading = yaw(c.p, food.position);
-        act(c, rand() < 0.65 ? 'sniff' : 'greet', rn(1.5, 2.5));
-        hear(c, food.position, 1.8);
-        if (t >= (c.voiceUntil || 0) && rand() < 0.45) {
-          speak(c, rand() < 0.6 ? 'meow' : 'trill');
-        }
-      }
-    } else if (f.arrived) {
-      c.heading = yaw(c.p, food.position);
-      if ((c.mode === 'wait' || c.mode === 'sit') && t - c.since > 1.2) {
-        const nextMode = rand() < 0.55 ? 'sniff' : rand() < 0.75 ? 'greet' : 'sit';
-        act(c, nextMode, rn(1.4, 2.4));
-        hear(c, food.position, 1.4);
-      }
-    }
-    return;
-  }
-
-  if (f.kind === 'foodShare') {
-    if (!food.visible || foodLeft <= 0.05 || t > f.until || !socialCanAct(c)) {
-      c.flock = null;
-      return;
-    }
-    if (c.mode === 'walk' && range(c.p, c.goal) < 0.14) {
-      c.heading = yaw(c.p, food.position);
-      act(c, 'eat', 6.5);
-      if (t >= (c.voiceUntil || 0) && rand() < 0.4) speak(c, 'trill');
-      c.flock = null;
-    }
-    return;
-  }
-
-  if (f.kind === 'foodFight') {
-    if (!food.visible || foodLeft <= 0.08 || t > f.until || !socialCanAct(c)) {
-      c.flock = null;
-      return;
-    }
-    if (c.mode === 'walk' && (range(c.p, c.goal) < 0.18 || range(c.p, food.position) < 0.62)) {
-      c.flock = null;
-      const owner = foodOwner && foodOwner !== c ? foodOwner : cats.find((o) => o !== c && o.mode === 'eat');
-      if (owner && ['snack', 'eat'].includes(owner.mode) && !owner.partner && !owner.flight) {
-        contestFood(c, owner);
-      } else if (food.visible && foodLeft > 0.05) {
-        foodOwner = c;
-        go(c, food.position, 'snack');
-      }
-    }
-    return;
-  }
+  if (f.meal) return tickMealVisitor(c, f);
 
   if (f.kind === 'snuggle') {
     const buddy = f.leader;
@@ -726,50 +655,6 @@ function tickCatStance(c, dt, near) {
   }
 }
 
-// R06: Pose hook for tail attitude (upright friendly human tail vs. alert/swishing cat tail).
-function socialTail(c, angle, tailYaw, tm, f, ctx) {
-  if (
-    inReplay(c) ||
-    ctx.sleep ||
-    ctx.rest ||
-    ctx.lounge ||
-    ctx.st?.body > 0.001 ||
-    ctx.pw ||
-    ctx.J ||
-    ctx.tailShow > 0.005 ||
-    ctx.low > 0.65
-  ) {
-    return { angle, yaw: tailYaw };
-  }
-
-  const h = (c.humanBlend || 0) * (1 - cl((c.curl || 0) + (c.sit || 0) * 0.7 + ctx.duel + ctx.aim));
-  if (h > 0.005) {
-    const humanAngle = 1.24 + 0.36 * sin(f * PI) - 0.18 * f * f;
-    const humanYaw = 0.15 * sin(tm * 3.1 - 2.4 * f) * f;
-    angle = mix(angle, humanAngle, h * 0.72);
-    tailYaw = mix(tailYaw, humanYaw, h * 0.45);
-  }
-
-  const alert = (c.catBlend || 0) * (c.catAlert || 0) * (1 - cl((c.curl || 0) + (c.sit || 0) * 0.6));
-  if (alert > 0.005) {
-    const catAngle = 0.08 + 0.42 * sin(2.4 * f) - 0.35 * f;
-    angle = mix(angle, catAngle, alert * 0.5);
-    tailYaw += 0.56 * sin(tm * 4.8 - 3.6 * f) * f * alert;
-  }
-
-  const sitPair =
-    c.snuggleWith &&
-    (c.sitSnug || c.snuggleWith.sitSnug) &&
-    (c.sit || 0) > 0.35;
-  if (sitPair) {
-    // Curl the tail gently away from the shoulder-to-shoulder companion so it stays clear.
-    const toward = localFoot(c, c.snuggleWith.p).x >= 0 ? 1 : -1;
-    tailYaw += -toward * 0.44 * f * cl((c.sit - 0.35) / 0.65);
-  }
-
-  return { angle, yaw: tailYaw };
-}
-
 // The curled spine bends towards local +x. Bring the two outer flanks
 // together, with the faces and the wrapped tails on the open sides.
 function planBackToBackNap(c, buddy) {
@@ -818,20 +703,58 @@ function approachForNap(c, buddy, f) {
   nudgeAffinity(c, buddy, 0.02);
 }
 
+// Compare facing surfaces at matching heights and depths along the first
+// cat's spine. Sample once, late in the fold, so breathing cannot cause drift.
+function fitFlanks(c, buddy, fit) {
+  const side = fit.side ?? -1, bands = new Map();
+  const seated = !!fit.side;
+  const shoulderHeight = 0.125 * min(c.size, buddy.size);
+  let gap = Infinity;
+  for (const cat of [buddy, c]) {
+    const offset = localFoot(buddy, cat === buddy ? buddy.p : fit.to).multiplyScalar(buddy.size);
+    const co = cos(cat.dir - buddy.dir), si = sin(cat.dir - buddy.dir);
+    visitFlank(cat, (p) => {
+      if (p.y < (seated ? shoulderHeight : 0.035)) return;
+      const x = side * (offset.x + p.x * co + p.z * si);
+      const z = offset.z + p.z * co - p.x * si;
+      if (seated && z < -0.02) return;
+      const key = Math.round(z / 0.01) * 100 + Math.round(p.y / 0.01);
+      if (cat === buddy) bands.set(key, max(bands.get(key) ?? -Infinity, x));
+      else if (bands.has(key)) gap = min(gap, x - bands.get(key));
+    });
+  }
+  // Seated friends lean into each other. Close a loose shoulder contact,
+  // but never push them apart just because their coats already overlap.
+  if (!Number.isFinite(gap)) return fit.to;
+  const shift = seated ? cl(-0.012 - gap, -0.024, 0) : cl(-0.003 - gap, -0.017, 0.023);
+  if (!shift) return fit.to;
+  const target = ahead(fit.to, buddy.dir + side * PI / 2, shift);
+  return valid(target) && straightWalk(fit.to, target) ? target : fit.to;
+}
+
+function snugPoint(fit, age) {
+  const end = fit.side ? 0.85 : 1.05;
+  if (age >= end + 0.18) return fit.contact ?? fit.to;
+  const p = fit.from.clone().lerp(fit.to, sm(fit.side ? 0.06 : 0.08, end, age));
+  if (fit.contact) p.lerp(fit.contact, sm(end - 0.15, end + 0.18, age));
+  return p;
+}
 // Only the newcomer shifts its weight as the legs fold. Never pull a
 // displaced sleeper back to its old spot after a collision or a room edit.
 function settleSnuggle(c, dt) {
   const fit = c.sleepPlan.snug, buddy = c.snuggleWith;
   const age = t - c.since;
-  const settling = age - dt < 1.05;
-  const expected = settling ? fit.from.clone().lerp(fit.to, sm(0.08, 1.05, age - dt)) : fit.to;
+  const expected = snugPoint(fit, age - dt);
   if (!buddy || buddy.snuggleWith !== c || buddy.mode !== 'nap' || buddy.sleepPlan.poses ||
       buddy.partner || c.partner || range(buddy.p, fit.anchor) > 0.01 ||
       range(c.p, expected) > 0.01) {
     c.sleepPlan.snug = null;
     return;
   }
-  if (settling) c.p.lerpVectors(fit.from, fit.to, sm(0.08, 1.05, age));
+  if (age - dt < 1.23) {
+    if (age >= 0.9 && !fit.contact) fit.contact = fitFlanks(c, buddy, fit);
+    c.p.copy(snugPoint(fit, age));
+  }
 }
 
 // Side-by-side seated snuggle: two bonded cats sit shoulder-to-shoulder facing
@@ -839,9 +762,8 @@ function settleSnuggle(c, dt) {
 function planSideBySideSit(c, buddy) {
   if (!SIT_SNUGGLE_MODES.has(buddy.mode) || buddy.snuggleWith || buddy.partner) return null;
   if (buddy.mode === 'windowWatch' && buddy.windowKind === 'rain') return null;
-  // Half-width of the seated torso measured on the posed high-detail mesh.
-  // Angle the newcomer slightly inward so the hindquarters stay clear while
-  // the chest, shoulders and head tuck snugly against the companion.
+  // Let the shoulder fur overlap as the visitor leans in. The seat follows
+  // the width of the haunches, even on cats with a thick ruff.
   const halfWidth = (o) => (0.078 + 0.004 * o.plump) * o.size;
   const preferredSide = localFoot(buddy, c.p).x >= 0 ? 1 : -1;
   const open = (p) => valid(p) && clear(p, 0.32, c, buddy);
@@ -908,8 +830,7 @@ function approachForSit(c, buddy, f) {
 function settleSitSnuggle(c, dt) {
   const fit = c.sitSnug, buddy = c.snuggleWith;
   const age = t - fit.since;
-  const settling = age - dt < 0.85;
-  const expected = settling ? fit.from.clone().lerp(fit.to, sm(0.06, 0.85, age - dt)) : fit.to;
+  const expected = snugPoint(fit, age - dt);
   if (
     !buddy ||
     buddy.snuggleWith !== c ||
@@ -924,8 +845,9 @@ function settleSitSnuggle(c, dt) {
     c.sitSnug = null;
     return;
   }
-  if (settling) {
-    c.p.lerpVectors(fit.from, fit.to, sm(0.06, 0.85, age));
+  if (age - dt < 1.03) {
+    if (age >= 0.7 && !fit.contact) fit.contact = fitFlanks(c, buddy, fit);
+    c.p.copy(snugPoint(fit, age));
     return;
   }
   if (c.sitPlay) {
@@ -1091,169 +1013,6 @@ function pickFlockSpot(c, anchor, minR, maxR, avoidSteps = false) {
   return null;
 }
 
-// Pick a spot right at the bowl at an angle well separated from other eaters.
-function pickFoodShareSpot(c) {
-  const dist = 0.297 * c.size + 0.015;
-  const taken = [];
-  for (let i = 0; i < cats.length; i++) {
-    const o = cats[i];
-    if (o === c) continue;
-    if (o === foodOwner || o.mode === 'eat' || o.mode === 'snack' || o.flock?.kind === 'foodShare') {
-      const ref = o.mode === 'walk' && o.flock?.target ? o.flock.target : o.p;
-      taken.push(yaw(food.position, ref));
-    }
-  }
-  const base = taken.length ? taken[0] + PI : yaw(food.position, c.p);
-  const offsets = [0, 0.75, -0.75, 1.45, -1.45, 2.05, -2.05];
-  for (let i = 0; i < offsets.length; i++) {
-    const a = base + offsets[i];
-    if (taken.some((ta) => abs(ang(a - ta)) < 1.25)) continue;
-    const q = within(ahead(food.position, a, dist));
-    q.y = 0;
-    if (range(q, food.position) < dist * 0.82) continue;
-    if (!valid(q) || !clear(q, 0.28, c, foodOwner)) continue;
-    return q;
-  }
-  return null;
-}
-
-// Contest the food bowl: either spar right beside it (winner claims the rest) or shove the owner aside.
-function contestFood(challenger, owner) {
-  if (!challenger || !owner || challenger === owner || !food.visible || foodLeft <= 0.05) return false;
-  if (owner.partner || owner.flight || challenger.partner || challenger.flight) return false;
-  challenger.flock = null;
-  owner.flock = null;
-
-  const preferSpar = isRival(challenger, owner) || owner.habit === lively || rand() < 0.72;
-  const goals = preferSpar ? meetingSpots(challenger, owner, 'spar') : null;
-  if (goals) {
-    challenger.partner = owner;
-    owner.partner = challenger;
-    challenger.social = owner.social = 'spar';
-    challenger.foodFight = owner.foodFight = true;
-    challenger.sparPaw = choosePaw(challenger, 0);
-    owner.sparPaw = choosePaw(owner, 0);
-    challenger.lead = true;
-    owner.lead = false;
-    go(challenger, goals[0], 'meet');
-    go(owner, goals[1], 'meet');
-    if (t >= (challenger.voiceUntil || 0) && rand() < 0.4) speak(challenger, 'hiss');
-    return true;
-  }
-
-  // Fallback / yield: challenger takes over the bowl while the owner backs off.
-  nudgeAffinity(challenger, owner, -0.03);
-  foodOwner = challenger;
-  go(owner, choose(owner, 1.35, yaw(food.position, owner.p)), 'walk');
-  go(challenger, food.position, 'snack');
-  return true;
-}
-
-// R07: Gather around the food bowl — bonded friends share the same bowl, rivals contest it,
-// and other hungry/curious cats gather nearby.
-function updateFoodFlock() {
-  if (!food.visible) {
-    for (let i = 0; i < cats.length; i++) {
-      const kind = cats[i].flock?.kind;
-      if (kind === 'food' || kind === 'foodShare' || kind === 'foodFight') cats[i].flock = null;
-    }
-    return;
-  }
-
-  const flockers = [];
-  let sharers = 0;
-  let fighters = 0;
-  for (let i = 0; i < cats.length; i++) {
-    const c = cats[i];
-    if (c.mode === 'eat' || c.mode === 'snack') sharers++;
-    if (c.foodFight) fighters++;
-    const kind = c.flock?.kind;
-    if (kind !== 'food' && kind !== 'foodShare' && kind !== 'foodFight') continue;
-    if (
-      t > c.flock.until ||
-      c === foodOwner ||
-      c.partner ||
-      c.flight ||
-      c.place ||
-      c.den ||
-      c.exit ||
-      c === passenger ||
-      !autonomousAllowed(c)
-    ) {
-      c.flock = null;
-      continue;
-    }
-    if (kind === 'foodShare') sharers++;
-    if (kind === 'foodFight') fighters++;
-    flockers.push(c);
-  }
-
-  // Recruit nearby cats around the bowl to share, contest, or watch.
-  if (flockers.length < 3) {
-    const candidates = [];
-    for (let i = 0; i < cats.length; i++) {
-      const c = cats[i];
-      if (!socialCanAct(c) || c.flock || !FLOCK_IDLE_MODES.has(c.mode)) continue;
-      const d = range(c.p, food.position);
-      if (d > 3.6) continue;
-      const hunger = c.needs?.hunger || 0.3;
-      const curiosity = c.needs?.curiosity || 0.3;
-      const ownerAff = foodOwner ? catAffinity(c, foodOwner) : 0;
-      const bondedOwner = !!(foodOwner && isBonded(c, foodOwner));
-      const rivalOwner = !!(foodOwner && isRival(c, foodOwner));
-      if (isAloof(c) && hunger < 0.52) continue;
-      if (!bondedOwner && !rivalOwner && hunger < 0.22 && curiosity < 0.32 && d > 2.0) continue;
-      candidates.push({
-        c,
-        hunger,
-        ownerAff,
-        bondedOwner,
-        rivalOwner,
-        score: hunger * 1.4 + curiosity * 0.8 + abs(ownerAff) * 0.45 - d * 0.22,
-      });
-    }
-    candidates.sort((a, b) => b.score - a.score);
-
-    for (let i = 0; i < candidates.length && flockers.length < 3; i++) {
-      const { c, hunger, ownerAff, bondedOwner, rivalOwner } = candidates[i];
-
-      // Bonded or friendly hungry cat walks right up to share the same bowl!
-      if (!isAloof(c) && foodOwner && foodLeft > 0.14 && sharers < 3 && (bondedOwner || (ownerAff >= 0.25 && hunger >= 0.3))) {
-        const sq = pickFoodShareSpot(c);
-        if (sq) {
-          c.flock = { kind: 'foodShare', leader: foodOwner, target: sq.clone(), arrived: false, until: t + 10 };
-          go(c, sq, 'walk');
-          hear(c, food.position, 1.5);
-          sharers++;
-          flockers.push(c);
-          continue;
-        }
-      }
-
-      // Rival or hungry low-affinity cat marches over to contest/steal the treat!
-      if (!isAloof(c) && foodOwner && foodLeft > 0.15 && fighters < 1 && (rivalOwner || (ownerAff < 0.15 && hunger >= 0.46))) {
-        const fq = pickFlockSpot(c, food.position, 0.42, 0.62, false);
-        if (fq) {
-          c.flock = { kind: 'foodFight', leader: foodOwner, target: food.position.clone(), arrived: false, until: t + 10 };
-          go(c, fq, 'walk');
-          hear(c, food.position, 1.5);
-          fighters++;
-          flockers.push(c);
-          continue;
-        }
-      }
-
-      const minR = rivalOwner ? 0.72 : 0.48;
-      const q = pickFlockSpot(c, food.position, minR, minR + 0.3, false);
-      if (!q) continue;
-      c.flock = { kind: 'food', target: food.position.clone(), arrived: false, until: t + 11 };
-      go(c, q, 'walk');
-      hear(c, food.position, 1.5);
-      flockers.push(c);
-    }
-  }
-}
-
 // R07: Behavior contagion when a cat starts inspect / punch / stare / highNap / perch / resting.
 function updateContagion() {
   // Broadcast newly started interesting behaviors to nearby idle cats.
@@ -1351,6 +1110,7 @@ function stepSocial(dt) {
   if (t < socialScanAt && socialScanAt - t < 1) return;
   socialScanAt = t + 0.25;
   updateFoodFlock();
+  updateFoodFlock(milkDrop);
   updateContagion();
   if (roomActivity !== 'quiet' && cats.some(c => prankPerch(c) || canSnatch(c))) {
     for (const c of cats) if (tryPrank(c)) break;

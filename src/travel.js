@@ -1,3 +1,14 @@
+function moveOnPath(c, to, heading, dt, limit) {
+  const turn = cl(ang(heading - c.dir), -limit * dt, limit * dt);
+  c.heading = heading;
+  c.root.rotation.y = c.dir = ang(c.dir + turn);
+  c.yawRate = turn / dt;
+  c.turn = damp(c.turn, cl(c.yawRate / 3.35, -1, 1), 14, dt);
+  c.turnError = ang(heading - c.dir);
+  c.speed = range(c.p, to) / dt;
+  c.p.copy(to);
+}
+
 // The gait clock is measured from right hind contact. Paw targets and
 // support anchors are stored in room coordinates, including while turning.
 const fract = (x) => x - Math.floor(x);
@@ -68,7 +79,7 @@ function turnFoot(c, first) {
         );
     if (need <= 1) continue;
     const priority = need + min(0.8, foot.hold) * 0.5;
-    if (priority > score) {
+    if (priority > score + 1e-9) {
       score = priority;
       best = i;
     }
@@ -82,7 +93,8 @@ function resumeWalk(c, length, duty) {
   const [, , a, b] = c.ground;
   if (a.air || (!b.air && b.p.z < a.p.z)) next = 3;
   const left = cl((c.ground[next].p.z + 0.222) / length, 0, 0.43);
-  const desired = duty - left - (next === 3 ? 0.5 : 0);
+  // A paw at the end of its reach leaves at once, whatever the rounding.
+  const desired = duty - left - (next === 3 ? 0.5 : 0) + 1e-9;
   c.footOffset = fract(desired - c.phase + 0.5) - 0.5;
   for (const foot of c.ground) foot.unset = true;
 }
@@ -125,6 +137,12 @@ function strideTick(c, dt, speed) {
   let v = speed / c.size,
     w = ang(c.dir - (c.lastDir ?? c.dir)) / dt;
   c.lastDir = c.dir;
+  // Keep the landing positions until the seated pose has taken the load.
+  if (c.ground && c.seatStep?.ready && c.seatStep.u < 1) return;
+  if (c.foodFight) {
+    const step = c === c.foodFight.winner ? c.foodFight.press : c.foodFight.retreat;
+    if (step?.pads) return stepPaws(c, step, step.u);
+  }
   if (c.skirmish) {
     const step = c.skirmish.runner === c ? c.skirmish.step : c.skirmish.advance;
     if (step) return stepPaws(c, step, step.u);
@@ -147,19 +165,23 @@ function strideTick(c, dt, speed) {
     0.03 * level;
   let spin = min(2.3, abs(w) * (0.43 + 1.26 * c.pivot));
   let turning = sm(0.34, 1.96, abs(w));
+  updateWalk(c, dt);
+  const plan = c.walkPlan;
+  const style = plan && !c.flight && !c.plush && !c.thunder
+    ? sm(0.07, 0.26, v) * sm(0.96, 0.62, v) * (1 - turning) : 0;
+  if (style) L *= 1 + style * (plan.length - 0.10 * plan.sleepy - 0.08 * plan.care);
   let hz = hypot(v / L, spin);
   c.stepLength = L;
   // Advance after the first step has been phased in.
   let special =
     (c.flight && c.flight.ready) ||
+    c.seatStep?.ready || (c.mode === 'sit' && !c.seatStep) ||
     [
       'nap',
       'highNap',
       'stretch',
       'eat',
       'drink',
-      'bonk',
-      'sit',
       'spar',
       'groom',
       'groomed',
@@ -179,6 +201,7 @@ function strideTick(c, dt, speed) {
   let moving = !special && (v > 0.036 || abs(w) > 0.32);
   let phaseLag = mix(0.222 - 0.032 * sm(0.28, 0.664, v), 0.438, trot),
     last = c.ground;
+  if (style) phaseLag += style * (plan.lag + 0.024 * plan.care - 0.018 * plan.sleepy);
   if (!last || special || c.ground.some((g) => !g.air && range(g.support, c.p) > 0.57 * c.size)) {
     c.footOffset = 0;
     c.wasTurning = false;
@@ -281,6 +304,9 @@ function strideTick(c, dt, speed) {
       start = trailing || (start && g.hold > other.hold && q.z < home.z - 0.012);
     } else {
       start ||= (q.z < home.z - 0.131 && phase > duty - 0.11) || offset > 0.158;
+      // A long step can reach the lift threshold before the other paw
+      // takes the load. Defer push-off while there is still room to wait.
+      if (style && other.air && q.z < home.z - 0.131 && offset < (front ? 0.17 : 0.19)) blocked = true;
     }
     let settlingStep = !moving && !settling && c.idleFor > 0.065 && q.distanceTo(home) > 0.045;
     if (!g.air && !blocked && (settlingStep || (moving && start))) {
@@ -289,6 +315,8 @@ function strideTick(c, dt, speed) {
       g.u = 0;
       g.liftOff = g.support.clone();
       g.settle = settlingStep;
+      g.liftScale = style && !turningStep && !settlingStep
+        ? 1 + style * (plan.lift - 0.26 * plan.sleepy - 0.18 * plan.care) : 1;
       settling = true;
       g.duration = settlingStep
         ? 0.164
@@ -342,12 +370,20 @@ function strideTick(c, dt, speed) {
         if (g.register) {
           let error = range(g.register, dest) / c.size;
           let match = sm(0.118, 0.023, error) * sm(0.2, 0.42, v) * (1 - trot);
+          if (style) match *= mix(1, plan.track, style * (1 - plan.care));
           dest.lerp(g.register, match * (1 - turning));
         }
       }
       if (!moving || g.settle) {
         dest = worldFoot(c, home.x, home.z);
         rotLead = 0;
+      }
+      // The intruder is braking and about to lower its chest. A normal
+      // full stride would put the supporting paw inside the dish.
+      if (front && c.foodFight?.visitor === c) {
+        const pos = c.foodFight.meal.dish.position;
+        if (range(dest, pos) < 0.19 * c.size)
+          dest = ahead(pos, yaw(pos, c.p), 0.19 * c.size).add(worldFoot(c, home.x, 0).sub(c.p));
       }
       let u = g.u;
       let adjust = u < 0.11 ? 1 : (1 - Math.exp(-dt * 28)) * sm(0.97, 0.67, u);
@@ -377,7 +413,7 @@ function strideTick(c, dt, speed) {
       g.p = localFoot(c, g.liftOff.clone().lerp(g.target, travel));
       g.yaw = ang(g.heading + ang(g.targetYaw - g.heading) * travel - c.dir);
       g.p.x += sign * (front ? 0.004 : 0.012) * hump(u);
-      g.p.y = max(0, height * weight);
+      g.p.y = max(0, height * weight * (g.liftScale ?? 1));
       if (turningStep && !other.air) {
         const clearance = sm(0.067, 0.028, g.p.distanceTo(localFoot(c, other.support)));
         g.p.y += (front ? 0.039 : 0.029) * clearance * hump(u);
@@ -404,6 +440,12 @@ function strideTick(c, dt, speed) {
       g.yaw = ang(g.heading - c.dir);
       g.roll = 0;
       g.swing = 0;
+    }
+    if (front) {
+      // A short or turning step can land off the gait clock. Build load
+      // as the trunk passes the support and release it softly at lift-off.
+      const load = g.air ? 0 : sm(0.118, 0.008, abs(g.p.z - 0.144));
+      g.load = damp(g.load || 0, load, 27, dt);
     }
     if (c.idleFor > 0.52 && !settling) c.gait = 0;
   }
@@ -511,76 +553,6 @@ function bedFootfalls(c) {
   });
 }
 
-// Gallop has two distinct transitions through flight. Fore paws tuck
-// beneath the ribs as the hind paws overtake them to the outside.
-function gallopLeg(c, i) {
-  let front = i < 2,
-    s = i % 2 ? 1 : -1,
-    lag = s > 0 ? 0.107 : 0;
-  let f = fract(c.phase + lag - (front ? 0.525 : 0)),
-    stance = front ? 0.239 : 0.233;
-  let reach = front ? 0.224 : 0.022,
-    end = reach - stance * c.stepLength;
-  let u = cl((f - stance) / (1 - stance)),
-    z,
-    y = 0,
-    r = 0;
-  if (f <= stance) z = reach - f * c.stepLength;
-  else if (front)
-    [z, y, r] = spline(u, [
-      [0, end, 0, 0],
-      [0.12, 0.011, 0.045, 0.91],
-      [0.279, -0.02, 0.091, 1.34],
-      [0.478, 0.061, 0.122, 0.91],
-      [0.66, 0.237, 0.104, 0.064],
-      [0.784, 0.309, 0.065, -0.34],
-      [0.9, 0.278, 0.033, -0.175],
-      [1, reach, 0, 0],
-    ]);
-  else
-    [z, y, r] = spline(u, [
-      [0, end, 0, 0],
-      [0.093, -0.219, 0.025, 0.57],
-      [0.237, -0.312, 0.069, 1.18],
-      [0.389, -0.287, 0.077, 1.38],
-      [0.56, -0.167, 0.065, 1.03],
-      [0.705, -0.042, 0.061, 0.724],
-      [0.88, 0.059, 0.05, 0.21],
-      [1, reach, 0, 0],
-    ]);
-  return { p: V(s * (front ? 0.034 : 0.051 + 0.014 * hump(u)), y, z), roll: r, u };
-}
-function walkJoints(c, i, foot, root, roll, action) {
-  let g = c.ground[i],
-    front = i < 2,
-    s = i % 2 ? 1 : -1;
-  let u = g.swing,
-    f = foot.z,
-    sw = hump(u),
-    stride = c.gaitWeight;
-  let ankle, mid;
-  if (front) {
-    // The wrist travels ahead of the folded paw during recovery.
-    let extension = cl((f - 0.123) / 0.118, -1, 1);
-    let flex = sm(0, 0.26, u) * sm(0.84, 0.42, u);
-    let angle = mix(-0.17 - 0.49 * extension, 1.03, flex);
-    ankle = foot.clone().add(V(0, 0.039 * cos(angle), 0.039 * sin(angle)));
-    let slide = 0.035 * extension + 0.007 * sw;
-    root.z += slide;
-    root.y += 0.003 * sw - 0.006 * extension * extension + 0.004 * stride;
-    mid = joint(root, ankle, 0.097, 0.093, -1, s);
-  } else {
-    // Only the hip excursion depends on gait. Solve the entire hind
-    // chain after combining terrain, turning, sprint and jump targets.
-    let extension = cl((f + 0.121) / 0.111, -1, 1);
-    root.z += 0.003 * extension;
-    // Let the pelvis settle into the landing, then travel over the
-    // supporting toes. Avoid stretching a reaching leg to a hard stop.
-    root.y += 0.011 * stride - 0.0095 * max(0, extension) ** 2 + 0.003 * sw;
-  }
-  return { ankle, mid };
-}
-
 // Intersection of two spheres. The pole selects one position on the circle
 // of solutions, without letting a nearly folded limb swap bending direction.
 function limbPoint(a, b, length, remaining, pole) {
@@ -598,61 +570,3 @@ function limbPoint(a, b, length, remaining, pole) {
 // Joint-centre lengths for the reference rig, in metres. The skin's
 // rest mesh includes fur and is not a measurement of the skeleton.
 const hindLengths = { femur: 0.09, shank: 0.096, metatarsus: 0.074 };
-
-// For a given hip-to-paw reach and difference between the two joint angles
-// the law of cosines determines the knee-to-paw distance. Keep the paw fixed
-// and let the knee begin extending before the hock during recovery.
-function walkingChord(d, step) {
-  const { femur: f, shank: b, metatarsus: m } = hindLengths;
-  const swing = step.swing;
-  const phase = fract(step.phase - (step.contactPhase ?? 0));
-  const diff =
-    swing > 0
-      ? spline(swing, [
-          [0, 6],
-          [0.26, 8],
-          [0.45, 3],
-          [0.7, -5],
-          [1, -2],
-        ])[0]
-      : -2 + 4 * sm(0.05, 0.33, phase) + 4 * sm(0.43, 0.62, phase);
-  const delta = (diff * PI) / 180;
-  const x = m + f * cos(delta),
-    y = f * sin(delta);
-  const a = atan2(y, x) + Math.acos(cl((x * x + y * y + b * b - d * d) / (2 * b * hypot(x, y)), -1, 1));
-  return sqrt(b * b + m * m - 2 * b * m * cos(a));
-}
-function hindChain(hip, toe, side, sit, scratch, yaw, step, walk, heel) {
-  const { femur, shank, metatarsus } = hindLengths;
-  const reach = femur + shank + metatarsus - 0.002;
-  let d = hip.distanceTo(toe);
-  if (d > reach) {
-    hip.lerp(toe, 1 - reach / d);
-    d = reach;
-  }
-  // Shortening the knee-to-toe chord folds the ankle. Keep it within
-  // the triangle inequalities of BOTH joints, even during a transition.
-  let chord = 0.076 + 0.093 * sm(0.081, 0.263, d);
-  if (walk > 0.001) chord = mix(chord, walkingChord(d, step), walk);
-  chord = mix(chord, 0.1, sit);
-  chord = cl(
-    chord,
-    max(abs(d - femur), shank - metatarsus) + 0.001,
-    min(d + femur, shank + metatarsus) - 0.001,
-  );
-  const forward = V(sin(yaw) + side * 0.086, 0, cos(yaw));
-  const mid = limbPoint(hip, toe, femur, chord, forward);
-  const back = hip.clone().sub(mid).normalize();
-  const ankle = limbPoint(mid, toe, shank, metatarsus, back);
-  if (heel) {
-    // Lift the thigh first and keep the hock below the raised toes.
-    ankle
-      .sub(toe)
-      .lerp(heel.sub(toe), sm(0, 0.54, scratch))
-      .setLength(metatarsus)
-      .add(toe);
-    const knee = V(side * (0.09 + 0.38 * scratch), scratch, 1 - 0.69 * scratch);
-    mid.copy(limbPoint(hip, ankle, femur, shank, knee));
-  }
-  return { mid, ankle };
-}

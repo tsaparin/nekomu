@@ -129,13 +129,107 @@ export function checkProfiles() {
     if (!ok) throw Error(message);
   };
   check(profiles.length === 100 && new Set(profiles.map((p) => p.name)).size === 100, 'missing cat');
-  // Reuse one rig as in the motion viewer, with the same coat on every cat.
+  // Each corner must find the same unposed root to within half a 0.1 mm
+  // step. This also catches longer hairs overflowing the signed bytes.
+  const root = V(), sample = V(), offset = V();
+  for (const hair of [fuzz, snubFuzz]) {
+    const { position, rootOffset } = hair.attributes;
+    check(!hair.index && position.count % 3 === 0 && rootOffset.count === position.count, 'invalid hair layout');
+    for (let i = 0; i < position.count; i += 3) {
+      root.fromBufferAttribute(position, i).lerp(sample.fromBufferAttribute(position, i + 1), 0.5);
+      for (let j = i; j < i + 3; j++) {
+        sample.fromBufferAttribute(position, j).addScaledVector(offset.fromBufferAttribute(rootOffset, j), 0.0001);
+        const error = sample.sub(root);
+        check(max(abs(error.x), abs(error.y), abs(error.z)) <= 0.00005001, 'marking detached from root');
+      }
+    }
+  }
+  const count = modelLow.attributes.position.count;
+  check(modelLow.index.array.every(i => i < count) && new Set(modelLow.index.array).size === count, 'invalid distant mesh');
   const rig = makeRig();
+  // Pixel centres at x = ±50 mm, y = 60 mm sample the two ear bowls in
+  // the bind pose. Neutral lighting isolates the coat from the room clock.
+  const stage = new T.Scene(), target = new T.WebGLRenderTarget(2, 1);
+  const cam = new T.OrthographicCamera(-0.1, 0.1, 0.065, 0.055, 0.01, 0.1);
+  cam.position.z = 0.05;
+  stage.add(rig.root, new T.AmbientLight(0xffffff, PI));
+  function earColours(coat, marking) {
+    setCoat(rig, coat, marking);
+    const pixels = new Uint8Array(8);
+    renderer.render(stage, cam);
+    renderer.readRenderTargetPixels(target, 0, 0, 2, 1, pixels);
+    return pixels;
+  }
+  const previous = renderer.getRenderTarget(), clearAlpha = renderer.getClearAlpha();
+  try {
+    renderer.setRenderTarget(target);
+    for (const geometry of [modelHigh, modelLow]) {
+      rig.model.geometry = geometry;
+      const black = earColours(2), point = earColours(19), white = earColours(3);
+      for (const i of [0, 4]) {
+        check(black[i] > black[i + 2] && black[i] < white[i] / 3, 'black ear lost its subtle warmth');
+        check(point[i] < white[i] / 3, 'ear ignored the dark point');
+      }
+      const calico = earColours(15, drawMarking(15, 1));
+      check(calico[0] > 3 * calico[4], 'ear colours ignored the saved white and black patches');
+    }
+    // Look straight into Suzu's tail in bind space. The two pixels land
+    // 2 mm either side of the axis. Clip the rest of the cat behind the tip.
+    const tip = new T.OrthographicCamera(-0.004, 0.004, 0.002, -0.002, 0.01, 0.1);
+    tip.position.z = -0.4;
+    tip.lookAt(0, 0, 0);
+    newCat(1, rig);
+    setShape(rig, { ...pets[1], build: 'round' });
+    renderer.setClearAlpha(0);
+    for (const geometry of [rig.body.high, rig.body.low]) {
+      rig.model.geometry = geometry;
+      const pixels = new Uint8Array(8);
+      renderer.render(stage, tip);
+      renderer.readRenderTargetPixels(target, 0, 0, 2, 1, pixels);
+      check(pixels[3] === 255 && pixels[7] === 255, 'open tail tip under the thick coat');
+    }
+    // Repeat the same pose to catch unstable colour channels. The fourth
+    // component carries eyeshine and must not change coat colour or opacity.
+    const face = new T.OrthographicCamera(-0.08, 0.08, 0.04, -0.04, 0.01, 0.1);
+    face.position.z = 0.12;
+    core.still(Object.assign(rig, { id: 0, size: 1, offset: 0, pawBias: 0, habit: {} }), { head: [V(), rot()] });
+    rig.eyeUniforms.eyeGlowCol.value.setRGB(0, 1, 0);
+    target.setSize(160, 80);
+    renderer.setRenderTarget(target);
+    function renderFace(glow) {
+      rig.eyeUniforms.eyeGlow.value = glow;
+      const pixels = new Uint8Array(target.width * target.height * 4);
+      renderer.render(stage, face);
+      renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels);
+      return pixels;
+    }
+    for (const marking of [null, encounterCoat(1, [43, 84, 111, 155])]) {
+      setCoat(rig, 1, marking);
+      const off = renderFace(0), repeat = renderFace(0), on = renderFace(1);
+      let lit = 0;
+      for (let i = 0; i < off.length; i += 4) {
+        check(abs(off[i] - repeat[i]) <= 1, 'red flicker on a stationary coat');
+        check(abs(off[i] - on[i]) <= 1 && off[i + 3] === on[i + 3], 'eyeshine changed red or alpha');
+        if (on[i + 1] > off[i + 1] + 20) lit++;
+      }
+      check(lit > 10 && lit < target.width * target.height / 5, 'missing or widespread eyeshine');
+    }
+  } finally {
+    renderer.setRenderTarget(previous);
+    renderer.setClearAlpha(clearAlpha);
+    target.dispose();
+  }
+
+  // Reuse one rig as in the motion viewer, with the same coat on every cat.
   const drawn = g => min(g.drawRange.count, (g.index ?? g.attributes.position).count);
   for (const c of profiles) {
     check(['オス', 'メス'].includes(c.sex) && c.habit.steps > 0 && c.habit.steps < 1, 'missing profile for ' + c.name);
     newCat(c.id, rig);
     setCoat(rig, 0);
+    check(rig.face === c.face && rig.build === c.build && rig.plump === builds[c.build][1],
+      'appearance changed with coat for ' + c.name);
+    const shapes = c.face === 'exotic' ? shortBodies : regularBodies;
+    check(rig.body === (c.sex === 'メス' ? shapes.female : shapes.male), 'wrong face for ' + c.name);
     const skip = c.sex === 'メス' ? nyantama.skin.index.count : 0;
     check(drawn(rig.model.geometry) === modelLow.index.count - skip &&
       drawn(rig.body.high) === modelHigh.index.count - skip, 'wrong body for ' + c.name);

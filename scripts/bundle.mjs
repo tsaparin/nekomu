@@ -14,7 +14,8 @@ const parts = [
   'fr',
   'es',
   'ru',
-  'ru-extra',
+  'ko',
+  'de',
   'language',
   'scene',
   'face',
@@ -25,6 +26,7 @@ const parts = [
   'collar',
   'furfx',
   'travel',
+  'stride',
   'room-size',
   'room',
   'finish',
@@ -32,8 +34,12 @@ const parts = [
   'shed',
   'jump',
   'rest',
+  'idle',
   'gaze',
+  'tail',
   'pose',
+  'roles',
+  'core',
   'needs',
   'social',
   'encounters',
@@ -41,6 +47,7 @@ const parts = [
   'skirmish',
   'mischief',
   'behavior',
+  'meals',
   'door',
   'noren',
   'tower',
@@ -52,6 +59,7 @@ const parts = [
   'props',
   'claws',
   'shoji',
+  'toy-catalog',
   'outfits',
   'plush',
   'snatch',
@@ -61,9 +69,12 @@ const parts = [
   'sky',
   'climate',
   'window',
+  'season',
+  'surprises',
   'clips',
   'replay',
   'household',
+  'visitors',
   'journal',
   'portrait',
   'roster',
@@ -75,16 +86,11 @@ const parts = [
   'fighter',
   'ui',
 ];
-export async function bundle(extraSource = '') {
-  const sources = await Promise.all(parts.map((name) => read(`src/${name}.js`)));
+async function pack(contents, sourcefile) {
   const result = await build({
-    stdin: {
-      contents: [...sources, extraSource].join('\n'),
-      resolveDir: fileURLToPath(root),
-      sourcefile: 'nekomu.js',
-    },
+    stdin: { contents, resolveDir: fileURLToPath(root), sourcefile },
     bundle: true,
-    loader: { '.mp3': 'binary' },
+    loader: { '.mp3': 'binary', '.wasm': 'binary' },
     minify: true,
     target: 'es2020',
     legalComments: 'none',
@@ -92,4 +98,11 @@ export async function bundle(extraSource = '') {
   });
 
   return result.outputFiles[0].text;
+}
+// `after` maps a part to more source that goes right behind it. src/start.js
+// runs the whole page as soon as the C++ core is there, at once if it can.
+export async function bundle(extraSource = '', after = {}) {
+  const sources = await Promise.all(parts.map(async (name) => await read(`src/${name}.js`) + (after[name] ?? '')));
+  const [page, start] = await Promise.all([pack([...sources, extraSource].join('\n'), 'nekomu.js'), pack(await read('src/start.js'), 'start.js')]);
+  return `{const page=(coreExports,coreHooks)=>{${page}};${start}}`;
 }
